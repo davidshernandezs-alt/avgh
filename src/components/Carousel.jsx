@@ -10,7 +10,7 @@ const slides = [
     icon: FaChalkboardUser,
     grad: 'grad-purple',
     img: iconUrl,
-    sectionTitle: 'cat.course.title',
+    sectionTitle: 'home.carousel.diplomados',
     subtitle: 'cat.course.subtitle'
   },
   {
@@ -18,7 +18,7 @@ const slides = [
     icon: FaGear,
     grad: 'grad-gold',
     img: iconUrl,
-    sectionTitle: 'cat.workshop.title',
+    sectionTitle: 'home.carousel.congresos',
     subtitle: 'cat.workshop.subtitle'
   },
   {
@@ -26,7 +26,7 @@ const slides = [
     icon: FaCalendarCheck,
     grad: 'grad-red',
     img: iconUrl,
-    sectionTitle: 'cat.event.title',
+    sectionTitle: 'home.carousel.eventos',
     subtitle: 'cat.events.subtitle'
   }
 ]

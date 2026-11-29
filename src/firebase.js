@@ -1,6 +1,6 @@
 import { initializeApp } from 'firebase/app'
 import { getDatabase } from 'firebase/database'
-import { getAuth, initializeAuth, inMemoryPersistence } from 'firebase/auth'
+import { getAuth, initializeAuth, browserLocalPersistence, browserSessionPersistence, inMemoryPersistence } from 'firebase/auth'
 
 export const firebaseConfig = {
   apiKey: 'AIzaSyDjYv5Ykna1SqhUtbjn2FAnFNeNg371kaE',
@@ -28,7 +28,10 @@ export function getAuthSafe() {
   if (_auth) return _auth
   try {
     _auth = initializeAuth(app, {
-      persistence: inMemoryPersistence
+      // Persistencia local: la sesión sobrevive recargas y el cierre del navegador.
+      // Si el origen no permite localStorage (p. ej. abrir el HTML con doble clic),
+      // se usa sesión y, como último recurso, memoria.
+      persistence: [browserLocalPersistence, browserSessionPersistence, inMemoryPersistence]
     })
   } catch (e) {
     try {

@@ -1,16 +1,24 @@
-import { Link, NavLink, useNavigate } from 'react-router-dom'
+import { useState, useEffect } from 'react'
+import { Link, NavLink, useNavigate, useLocation } from 'react-router-dom'
 import {
   FaLinkedinIn,
   FaInstagram,
   FaFacebookF,
   FaXTwitter,
   FaYoutube,
-  FaWhatsapp
+  FaWhatsapp,
+  FaEllipsisVertical,
+  FaUser,
+  FaUserPen,
+  FaLock,
+  FaPowerOff,
+  FaChartPie
 } from 'react-icons/fa6'
 import { useLang } from '../i18n'
 import { useAuth } from '../auth/AuthContext'
 import { SOCIAL } from '../config'
 import logoUrl from '../assets/avgh_logo.png'
+import ChangePasswordModal from './ChangePasswordModal'
 
 const socialIcons = [
   { name: 'linkedin', Icon: FaLinkedinIn },
@@ -29,10 +37,31 @@ export default function Header() {
   const { lang, setLang, t } = useLang()
   const { user, logout } = useAuth()
   const navigate = useNavigate()
+  const location = useLocation()
+  const isAdmin = location.hash.includes('/admin') || location.pathname.includes('/admin')
+  const [menuOpen, setMenuOpen] = useState(false)
+  const [passwordModalOpen, setPasswordModalOpen] = useState(false)
+
+  useEffect(() => {
+    const open = () => setPasswordModalOpen(true)
+    window.addEventListener('avgh:open-password-modal', open)
+    return () => window.removeEventListener('avgh:open-password-modal', open)
+  }, [])
 
   const handleLogout = async () => {
     await logout()
     navigate('/')
+  }
+
+  const goToProfile = (action) => {
+    setMenuOpen(false)
+    navigate('/perfil')
+    window.setTimeout(() => {
+      if (action === 'edit') window.dispatchEvent(new Event('avgh:profile-edit'))
+      if (action === 'password') {
+        document.getElementById('profile-password')?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      }
+    }, 150)
   }
 
   return (
@@ -74,6 +103,43 @@ export default function Header() {
       </div>
 
       <nav className="header-nav">
+        {user && (
+          <div className="header-user-menu-wrap">
+            <button
+              className="nav-admin-menu"
+              onClick={() => {
+                if (window.matchMedia('(max-width: 900px)').matches) {
+                  setMenuOpen(false)
+                  window.dispatchEvent(new Event('avgh:open-user-menu'))
+                } else {
+                  setMenuOpen((v) => !v)
+                }
+              }}
+              aria-label="Menú de usuario"
+              title="Menú de usuario"
+            >
+              <FaEllipsisVertical />
+            </button>
+            {menuOpen && (
+              <div className="header-user-menu" role="menu">
+                <button onClick={() => goToProfile('edit')}>
+                  <FaUserPen /> Editar datos
+                </button>
+                <button onClick={() => { setMenuOpen(false); setPasswordModalOpen(true) }}>
+                  <FaLock /> Cambiar contraseña
+                </button>
+                {isAdmin && (
+                  <button onClick={() => { setMenuOpen(false); window.dispatchEvent(new Event('avgh:open-admin-menu')) }}>
+                    <FaChartPie /> Secciones del panel
+                  </button>
+                )}
+                <button className="is-danger" onClick={() => { setMenuOpen(false); handleLogout() }}>
+                  <FaPowerOff /> Cerrar sesión
+                </button>
+              </div>
+            )}
+          </div>
+        )}
         <NavLink to="/" end>
           {t('nav.home')}
         </NavLink>
@@ -82,10 +148,10 @@ export default function Header() {
         <NavLink to="/catalog/workshop">{t('nav.workshops')}</NavLink>
         {user ? (
           <>
-            <NavLink to="/perfil">{t('nav.profile')}</NavLink>
-            <button className="nav-link-btn" onClick={handleLogout}>
-              {t('nav.signOut')}
-            </button>
+            <NavLink to="/perfil" className="nav-profile-link">
+              <FaUser className="nav-profile-icon" />
+              <span>{t('nav.profile')}</span>
+            </NavLink>
           </>
         ) : (
           <NavLink to="/" end className="nav-signin">
@@ -93,6 +159,10 @@ export default function Header() {
           </NavLink>
         )}
       </nav>
+
+      {passwordModalOpen && (
+        <ChangePasswordModal onClose={() => setPasswordModalOpen(false)} />
+      )}
     </header>
   )
 }

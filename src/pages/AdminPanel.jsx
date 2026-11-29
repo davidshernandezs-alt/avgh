@@ -19,6 +19,7 @@ import {
   FaClipboardList,
   FaMoneyCheckDollar,
   FaAddressCard,
+  FaBell,
   FaNewspaper,
   FaQrcode,
   FaBuildingColumns,
@@ -26,7 +27,13 @@ import {
   FaIdCard,
   FaAward,
   FaCircleQuestion,
-  FaUserCheck
+  FaUserCheck,
+  FaGear,
+  FaChevronDown,
+  FaEllipsisVertical,
+  FaPowerOff,
+  FaUserPen,
+  FaLock
 } from 'react-icons/fa6'
 import * as XLSX from 'xlsx'
 import { useLang } from '../i18n'
@@ -824,17 +831,34 @@ function CoursesTab() {
 }
 
 function useAdminNotifications() {
-  const [notifs, setNotifs] = useState([])
+  const [history, setHistory] = useState([])
+  const [toasts, setToasts] = useState([])
 
   const push = (n) => {
     // Marcar/desmarcar asistencia (incluido el lector QR) nunca genera avisos.
     if (n.tipo === 'inscripcion' && window.__avghAttendanceUpdateUntil > Date.now()) return
     const id = `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`
-    setNotifs((prev) => [...prev.slice(-5), { ...n, id, at: Date.now() }])
+    const entry = { ...n, id, at: Date.now(), read: false }
+    setHistory((prev) => [entry, ...prev].slice(0, 20))
+    setToasts((prev) => [...prev.slice(-2), entry])
     setTimeout(() => {
-      setNotifs((prev) => prev.filter((x) => x.id !== id))
+      setToasts((prev) => prev.filter((x) => x.id !== id))
+      setHistory((prev) => prev.map((x) => (x.id === id ? { ...x, read: true } : x)))
     }, 10000)
   }
+
+  const markRead = (id) => {
+    setToasts((prev) => prev.filter((x) => x.id !== id))
+    setHistory((prev) => prev.map((x) => (x.id === id ? { ...x, read: true } : x)))
+  }
+
+  const markAllRead = () => setHistory((prev) => prev.map((x) => ({ ...x, read: true })))
+  const clearAll = () => {
+    setHistory([])
+    setToasts([])
+  }
+
+  const unread = history.filter((x) => !x.read).length
 
   useEffect(() => {
     const usersRef = ref(db, `${DB_ROOT}/users`)
@@ -940,17 +964,14 @@ function useAdminNotifications() {
     }
   }, [])
 
-  return {
-    notifs,
-    dismiss: (id) => setNotifs((prev) => prev.filter((x) => x.id !== id))
-  }
+  return { history, toasts, unread, markRead, markAllRead, clearAll, push }
 }
 
-function AdminNotifications({ notifs, dismiss, setTab }) {
-  if (!notifs.length) return null
+function AdminNotifications({ toasts, dismiss, setTab }) {
+  if (!toasts.length) return null
   return (
     <div className="admin-notif-stack" aria-live="polite">
-      {notifs.map((n) => (
+      {toasts.map((n) => (
         <div className={`admin-notif admin-notif-${n.tipo}`} key={n.id}>
           <div className="admin-notif-body">
             <strong>{n.titulo}</strong>
@@ -967,6 +988,66 @@ function AdminNotifications({ notifs, dismiss, setTab }) {
         </div>
       ))}
     </div>
+  )
+}
+
+function AdminNotifBell({ history, unread, open, setOpen, markRead, markAllRead, clearAll, setTab }) {
+  const { t, lang } = useLang()
+  const toggle = () => {
+    const next = !open
+    setOpen(next)
+    if (next) markAllRead()
+  }
+  const timeFmt = (at) =>
+    new Date(at).toLocaleTimeString(lang === 'en' ? 'en-US' : 'es-VE', { hour: '2-digit', minute: '2-digit' })
+  const iconMap = { registro: FaUserCheck, inscripcion: FaClipboardList, afiliacion: FaIdCard }
+  const sorted = [...(history || [])].sort((a, b) => (b.at || 0) - (a.at || 0))
+  return (
+    <>
+      {open && (
+        <div className="admin-notif-panel" role="dialog" aria-label={t('admin.notifs')}>
+          <div className="admin-notif-panel-head">
+            <strong>{t('admin.notifs')}</strong>
+            <div className="admin-notif-panel-actions">
+              <button className="btn btn-ghost btn-sm" onClick={markAllRead}>{t('admin.notifsMarkAllRead')}</button>
+              <button className="btn btn-ghost btn-sm" onClick={clearAll}>{t('admin.notifsClear')}</button>
+            </div>
+          </div>
+          <div className="admin-notif-panel-list">
+            {sorted.length === 0 && <div className="admin-notif-empty">{t('admin.notifsEmpty')}</div>}
+            {sorted.map((n) => (
+              <div key={n.id} className={`admin-notif-item admin-notif-item-${n.tipo} ${n.read ? 'is-read' : ''}`}>
+                <span className={`admin-notif-item-icon admin-notif-icon-${n.tipo}`}>
+                  {(() => { const Icon = iconMap[n.tipo] || FaClipboardList; return <Icon /> })()}
+                </span>
+                <div className="admin-notif-item-body">
+                  <strong>{n.titulo}</strong>
+                  <span>{n.detalle}</span>
+                  <em className="admin-notif-time">{timeFmt(n.at)}</em>
+                </div>
+                {n.tab && (
+                  <button
+                    className="btn btn-outline btn-sm"
+                    onClick={() => {
+                      markRead(n.id)
+                      setTab(n.tab)
+                      setOpen(false)
+                    }}
+                  >
+                    {t('admin.notifsAction')}
+                  </button>
+                )}
+                {!n.read && (
+                  <button className="admin-notif-close" onClick={() => markRead(n.id)} aria-label={t('admin.notifsClose')}>
+                    <FaXmark />
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </>
   )
 }
 
@@ -1399,10 +1480,25 @@ function InscribedTab() {
 }
 
 export default function AdminPanel() {
-  const { t } = useLang()
+  const { t, lang } = useLang()
   const { profile, logout } = useAuth()
   const [tab, setTab] = useState('requests')
-  const { notifs, dismiss } = useAdminNotifications()
+  const { history, toasts, unread, markRead, markAllRead, clearAll, push } = useAdminNotifications()
+  const [showNotifs, setShowNotifs] = useState(false)
+  const [mobileMenu, setMobileMenu] = useState('') // legacy (hoja inferior)
+  const [drawerOpen, setDrawerOpen] = useState(false) // menú lateral en móvil
+
+  useEffect(() => {
+    const open = () => setDrawerOpen(true)
+    window.addEventListener('avgh:open-user-menu', open)
+    window.addEventListener('avgh:open-admin-menu', open)
+    return () => {
+      window.removeEventListener('avgh:open-user-menu', open)
+      window.removeEventListener('avgh:open-admin-menu', open)
+    }
+  }, [])
+
+  const [expandedGroups, setExpandedGroups] = useState({ operation: true, configuration: false })
 
   if (profile?.rol !== 'admin') {
     return (
@@ -1415,10 +1511,87 @@ export default function AdminPanel() {
     )
   }
 
+  const mobileGroups = {
+    operation: {
+      title: t('admin.groupOperation'),
+      Icon: FaChartPie,
+      items: [
+        { id: 'dashboard', label: 'Dashboard', Icon: FaChartPie },
+        { id: 'inscribed', label: 'Inscritos', Icon: FaUsers },
+        { id: 'requests', label: t('admin.tabRequests'), Icon: FaClipboardList },
+        { id: 'payments', label: t('admin.tabPayments'), Icon: FaMoneyCheckDollar },
+        { id: 'members', label: t('admin.tabMembers'), Icon: FaAddressCard },
+        { id: 'qr', label: t('admin.tabQR'), Icon: FaQrcode },
+        { id: 'qa', label: 'Preguntas', Icon: FaCircleQuestion }
+      ]
+    },
+    configuration: {
+      title: t('admin.groupConfiguration'),
+      Icon: FaGear,
+      items: [
+        { id: 'affiliation', label: t('admin.tabAffiliation'), Icon: FaIdCard },
+        { id: 'courses', label: t('admin.tabCourses'), Icon: FaBookOpen },
+        { id: 'news', label: t('admin.tabNews'), Icon: FaNewspaper },
+        { id: 'bank', label: t('admin.tabBank'), Icon: FaBuildingColumns }
+      ]
+    }
+  }
+  const currentMobileGroup = ['affiliation', 'courses', 'news', 'bank'].includes(tab) ? 'configuration' : 'operation'
+
+  const renderSidebar = (isDrawer = false) =>
+    Object.entries(mobileGroups).map(([key, group]) => {
+      const GroupIcon = group.Icon
+      const expanded = expandedGroups[key]
+      return (
+        <div className="admin-side-group" key={key}>
+          <button
+            className={`admin-side-head ${currentMobileGroup === key ? 'is-current' : ''}`}
+            onClick={() => setExpandedGroups((p) => ({ ...p, [key]: !p[key] }))}
+          >
+            <span className="admin-side-head-icon"><GroupIcon /></span>
+            <strong>{group.title}</strong>
+            <FaEllipsisVertical className="admin-side-dots" />
+          </button>
+          {expanded && (
+            <div className="admin-side-items">
+              {group.items.map(({ id, label, Icon }) => (
+                <button
+                  key={id}
+                  className={tab === id ? 'is-active' : ''}
+                  onClick={() => {
+                    setTab(id)
+                    if (isDrawer) setDrawerOpen(false)
+                  }}
+                >
+                  <Icon className="admin-tab-icon" />
+                  <span>{label}</span>
+                </button>
+              ))}
+              {key === 'configuration' && (
+                <button className="admin-side-logout" onClick={logout}>
+                  <FaPowerOff /> Cerrar sesión
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      )
+    })
+
   return (
     <div className="page">
       <ScanToast />
-      <AdminNotifications notifs={notifs} dismiss={dismiss} setTab={setTab} />
+      <AdminNotifications toasts={toasts} dismiss={markRead} setTab={setTab} />
+      <AdminNotifBell
+        history={history}
+        unread={unread}
+        open={showNotifs}
+        setOpen={setShowNotifs}
+        markRead={markRead}
+        markAllRead={markAllRead}
+        clearAll={clearAll}
+        setTab={setTab}
+      />
       <div className="page-head">
         <Link to="/" className="btn-icon" aria-label={t('admin.goApp')}>
           <FaHouseChimney />
@@ -1427,54 +1600,56 @@ export default function AdminPanel() {
           <h1>{t('admin.panel')}</h1>
           <p>{t('admin.welcome')}</p>
         </div>
-        <button className="btn btn-ghost btn-sm" onClick={logout}>
-          <FaRightFromBracket /> {t('admin.signOut')}
-        </button>
-      </div>
-
-      <div className="admin-tabs">
-        <button className={tab === 'dashboard' ? 'is-active' : ''} onClick={() => setTab('dashboard')} title="Dashboard & Aforo">
-          <FaChartPie className="admin-tab-icon" /> <span className="admin-tab-label">Dashboard</span>
-        </button>
-        <button className={tab === 'inscribed' ? 'is-active' : ''} onClick={() => setTab('inscribed')} title="Inscritos">
-          <FaUsers className="admin-tab-icon" /> <span className="admin-tab-label">Inscritos</span>
-        </button>
-        <button className={tab === 'requests' ? 'is-active' : ''} onClick={() => setTab('requests')} title={t('admin.tabRequests')}>
-          <FaClipboardList className="admin-tab-icon" /> <span className="admin-tab-label">{t('admin.tabRequests')}</span>
-        </button>
-        <button className={tab === 'payments' ? 'is-active' : ''} onClick={() => setTab('payments')} title={t('admin.tabPayments')}>
-          <FaMoneyCheckDollar className="admin-tab-icon" /> <span className="admin-tab-label">{t('admin.tabPayments')}</span>
-        </button>
-        <button className={tab === 'members' ? 'is-active' : ''} onClick={() => setTab('members')} title={t('admin.tabMembers')}>
-          <FaAddressCard className="admin-tab-icon" /> <span className="admin-tab-label">{t('admin.tabMembers')}</span>
-        </button>
-        <button className={tab === 'news' ? 'is-active' : ''} onClick={() => setTab('news')} title={t('admin.tabNews')}>
-          <FaNewspaper className="admin-tab-icon" /> <span className="admin-tab-label">{t('admin.tabNews')}</span>
-        </button>
-        <button className={tab === 'qr' ? 'is-active' : ''} onClick={() => setTab('qr')} title={t('admin.tabQR')}>
-          <FaQrcode className="admin-tab-icon" /> <span className="admin-tab-label">{t('admin.tabQR')}</span>
-        </button>
-        <button className={tab === 'bank' ? 'is-active' : ''} onClick={() => setTab('bank')} title={t('admin.tabBank')}>
-          <FaBuildingColumns className="admin-tab-icon" /> <span className="admin-tab-label">{t('admin.tabBank')}</span>
-        </button>
         <button
-          className={tab === 'affiliation' ? 'is-active' : ''}
-          onClick={() => setTab('affiliation')}
-          title={t('admin.tabAffiliation')}
+          className="btn-icon admin-notif-bell"
+          onClick={() => {
+            const next = !showNotifs
+            setShowNotifs(next)
+            if (next) markAllRead()
+          }}
+          aria-label={t('admin.notifs')}
+          title={t('admin.notifs')}
         >
-          <FaIdCard className="admin-tab-icon" /> <span className="admin-tab-label">{t('admin.tabAffiliation')}</span>
-        </button>
-        <button className={tab === 'courses' ? 'is-active' : ''} onClick={() => setTab('courses')} title={t('admin.tabCourses')}>
-          <FaBookOpen className="admin-tab-icon" /> <span className="admin-tab-label">{t('admin.tabCourses')}</span>
-        </button>
-        <button className={tab === 'qa' ? 'is-active' : ''} onClick={() => setTab('qa')} title="Preguntas en vivo">
-          <FaCircleQuestion className="admin-tab-icon" /> <span className="admin-tab-label">Preguntas</span>
+          <FaBell />
+          {unread > 0 && <span className="admin-notif-badge">{unread > 9 ? '9+' : unread}</span>}
         </button>
       </div>
 
-      {tab === 'dashboard' ? (
-        <AdminDashboard />
-      ) : tab === 'inscribed' ? (
+      {/* Menú lateral: fijo en PC, cajón con tres puntos en móvil */}
+      <div className="admin-layout">
+        <aside className="admin-sidebar">{renderSidebar(false)}</aside>
+
+        {drawerOpen && (
+          <div className="admin-sidebar-overlay" onClick={() => setDrawerOpen(false)}>
+            <aside className="admin-sidebar admin-sidebar-drawer" onClick={(e) => e.stopPropagation()}>
+              <div className="admin-sidebar-drawer-head">
+                <strong>{t('admin.panel')}</strong>
+                <button className="btn-icon" onClick={() => setDrawerOpen(false)} aria-label="Cerrar menú">
+                  <FaXmark />
+                </button>
+              </div>
+              {renderSidebar(true)}
+              <button className="admin-side-action" onClick={() => {
+                setDrawerOpen(false)
+                window.location.hash = '#/perfil'
+                window.setTimeout(() => window.dispatchEvent(new Event('avgh:profile-edit')), 200)
+              }}>
+                <FaUserPen /> Editar datos
+              </button>
+              <button className="admin-side-action" onClick={() => {
+                setDrawerOpen(false)
+                window.dispatchEvent(new Event('avgh:open-password-modal'))
+              }}>
+                <FaLock /> Cambiar contraseña
+              </button>
+            </aside>
+          </div>
+        )}
+
+        <div className="admin-content">
+          {tab === 'dashboard' ? (
+            <AdminDashboard />
+          ) : tab === 'inscribed' ? (
         <InscribedTab />
       ) : tab === 'requests' ? (
         <RequestsTab />
@@ -1494,7 +1669,9 @@ export default function AdminPanel() {
         <AdminQuestions />
       ) : (
         <CoursesTab />
-      )}
+          )}
+        </div>
+      </div>
     </div>
   )
 }

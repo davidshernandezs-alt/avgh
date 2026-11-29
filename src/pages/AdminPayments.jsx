@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { FaSackDollar, FaFileInvoice, FaTrash, FaCheck, FaFilePdf } from 'react-icons/fa6'
+import { FaSackDollar, FaFileInvoice, FaTrash, FaCheck, FaFilePdf, FaMagnifyingGlass } from 'react-icons/fa6'
 import { useLang } from '../i18n'
 import { useAllFacturas, deleteInvoice, setInscripcionEstado, deleteInscriptionsAndInvoicesBulk } from '../data/useData'
 import { ref, update } from 'firebase/database'
@@ -37,6 +37,14 @@ function monthLabel(key, lang) {
   })
 }
 
+function normalizeText(v) {
+  return String(v || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim()
+}
+
 function startOfWeekOffset(offset) {
   const d = new Date()
   const day = (d.getDay() + 6) % 7
@@ -65,6 +73,7 @@ export default function AdminPayments() {
   const [week, setWeek] = useState('all')
   const [month, setMonth] = useState('all')
   const [onlyWithReceipt, setOnlyWithReceipt] = useState(false)
+  const [search, setSearch] = useState('')
   const [selected, setSelected] = useState({})
   const [deleting, setDeleting] = useState(false)
   const [bulkMsg, setBulkMsg] = useState('')
@@ -113,11 +122,24 @@ export default function AdminPayments() {
 
   const inMonth = (ts) => (month === 'all' ? true : monthKey(ts) === month)
 
+  const q = normalizeText(search)
+  const matchesSearch = (r) => {
+    if (!q) return true
+    const u = r.user || {}
+    const fields = [
+      u.nombres, u.apellidos, u.dni, u.cedula, u.email, u.telefono,
+      u.nombreEmpresa, u.empresa, u.rif, u.contactoFacturaNombre,
+      r.factura?.numero, r.factura?.concepto
+    ]
+    return fields.some((v) => normalizeText(v).includes(q))
+  }
+
   const filtered = rows.filter(
     (r) =>
       r.factura?.fecha &&
       inWeek(r.factura.fecha) &&
       inMonth(r.factura.fecha) &&
+      matchesSearch(r) &&
       (!onlyWithReceipt || Boolean(r.factura?.comprobante))
   )
   const pendientesConComprobante = rows.filter(
@@ -163,7 +185,7 @@ export default function AdminPayments() {
 
   const byMonth = useMemo(() => {
     const m = new Map()
-    rows.forEach((r) => {
+    filtered.forEach((r) => {
       if (!r.factura?.fecha) return
       const k = monthKey(r.factura.fecha)
       const prev = m.get(k) || { total: 0, count: 0 }
@@ -172,7 +194,7 @@ export default function AdminPayments() {
       m.set(k, prev)
     })
     return [...m.entries()].sort((a, b) => (a[0] > b[0] ? -1 : 1))
-  }, [rows])
+  }, [filtered])
 
   if (error) return <div className="empty empty-error"><p>{t('cat.error')}</p></div>
 
@@ -185,6 +207,17 @@ export default function AdminPayments() {
         </div>
 
         <div className="filter-bar">
+          <label className="field-label admin-payment-search">
+            <span><FaMagnifyingGlass /> Buscar por nombre, cédula, apellido, empresa, correo o factura</span>
+            <input
+              className="input"
+              type="search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Ej. Ingry, 12345678, AVGH, FAC-2026..."
+              aria-label="Buscar facturas"
+            />
+          </label>
           <label className="field-label">
             <span>{t('admin.weekFilter')}</span>
             <select className="input" value={week} onChange={(e) => setWeek(e.target.value)}>
@@ -223,30 +256,26 @@ export default function AdminPayments() {
             <strong>{filtered.length}</strong>
           </div>
         </div>
-      </section>
 
-      <section className="panel">
-        <div className="panel-head">
-          <FaFileInvoice />
-          <h3>{t('admin.monthsTotal')}</h3>
-        </div>
-        {byMonth.length === 0 ? (
-          <div className="panel-empty"><p>{t('admin.paymentsEmpty')}</p></div>
-        ) : (
-          <ul className="list">
-            {byMonth.map(([key, v]) => (
-              <li key={key} className="list-item">
-                <div className="list-main">
-                  <strong>{monthLabel(key, lang)}</strong>
-                </div>
-                <div className="invoice-right">
+        <div className="monthly-summary">
+          <div className="monthly-summary-head">
+            <strong><FaFileInvoice /> {t('admin.monthsTotal')}</strong>
+            {byMonth.length > 0 && <span>{byMonth.length} {t('admin.count')}</span>}
+          </div>
+          {byMonth.length === 0 ? (
+            <p className="auth-hint">{t('admin.paymentsEmpty')}</p>
+          ) : (
+            <div className="monthly-summary-items">
+              {byMonth.map(([key, v]) => (
+                <div className="monthly-chip" key={key}>
+                  <span>{monthLabel(key, lang)}</span>
                   <strong>{CURRENCY}{v.total.toFixed(2)}</strong>
-                  <span className="list-sub">{v.count} {t('admin.count')}</span>
+                  <small>{v.count} {t('admin.count')}</small>
                 </div>
-              </li>
-            ))}
-          </ul>
-        )}
+              ))}
+            </div>
+          )}
+        </div>
       </section>
 
       <section className="panel">

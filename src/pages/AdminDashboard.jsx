@@ -16,17 +16,19 @@ import {
 import { ref, update, set, push } from 'firebase/database'
 import { db, DB_ROOT } from '../firebase'
 import { useLang } from '../i18n'
-import { useActivities, useAllUsers, useAllInscripciones, createInscription, useSurveyResponses } from '../data/useData'
+import { useActivities, useAllUsers, useAllInscripciones, useAllFacturas, createInscription, useSurveyResponses } from '../data/useData'
 import { SURVEY_QUESTIONS } from '../data/survey'
 import { localize } from '../utils/localized'
 import { CURRENCY } from '../config'
 import CertificateModal from '../components/CertificateModal'
+import AdminAnalytics from '../components/AdminAnalytics'
 
 export default function AdminDashboard() {
   const { t, lang } = useLang()
   const { items: actividades } = useActivities()
   const { items: users } = useAllUsers()
   const { rows: inscripciones } = useAllInscripciones()
+  const { rows: facturas } = useAllFacturas()
   const { rows: surveyRows, loading: loadingSurvey } = useSurveyResponses()
 
   // Métricas de la encuesta
@@ -51,7 +53,8 @@ export default function AdminDashboard() {
     return out
   }, [filteredSurvey])
 
-  const [selectedActId, setSelectedActId] = useState(actividades[0]?.id || '')
+  const [selectedActId, setSelectedActId] = useState('') // Sin evento preseleccionado: el admin elige cuál ver
+  const [periodMonths, setPeriodMonths] = useState(6)
   const [openPanel, setOpenPanel] = useState('') // 'inscripcion' | 'afiliacion' | 'certificados'
   const [asistenciaSort, setAsistenciaSort] = useState('nombre-asc')
   const [asistenciaTipo, setAsistenciaTipo] = useState('all')
@@ -85,8 +88,8 @@ export default function AdminDashboard() {
   const [certActId, setCertActId] = useState(actividades[0]?.id || '')
   const [certRow, setCertRow] = useState(null)
 
-  const effectiveActId = selectedActId || actividades[0]?.id || ''
-  const certActIdEff = certActId || effectiveActId
+  const effectiveActId = selectedActId
+  const certActIdEff = certActId || effectiveActId || actividades[0]?.id || ''
   const certAttendees = useMemo(
     () => inscripciones.filter((i) => i.actividadId === certActIdEff),
     [inscripciones, certActIdEff]
@@ -102,12 +105,6 @@ export default function AdminDashboard() {
   }
 
   const certCanIssue = (tipo) => (tipo || '') !== 'facilitador'
-
-  useEffect(() => {
-    if (actividades.length > 0 && !selectedActId) {
-      setSelectedActId(actividades[0].id)
-    }
-  }, [actividades, selectedActId])
 
   // Métricas globales
   const totalUsers = users.filter((u) => u.rol !== 'admin').length
@@ -296,42 +293,8 @@ export default function AdminDashboard() {
 
   return (
     <>
-      {/* Métricas Generales */}
-      <section className="panel">
-        <div className="panel-head">
-          <FaChartPie />
-          <h3>{t('admin.dashboardMetrics') || 'Dashboard General de Métricas'}</h3>
-        </div>
-
-        <div className="metrics-grid">
-          <div className="metric-card">
-            <FaUsers className="metric-icon text-blue" />
-            <div>
-              <span>{t('admin.metric.users') || 'Total Afiliados'}</span>
-              <strong>{totalUsers}</strong>
-              <small>{naturalCount} Naturales · {juridicoCount} Jurídicos</small>
-            </div>
-          </div>
-          <div className="metric-card">
-            <FaGraduationCap className="metric-icon text-gold" />
-            <div>
-              <span>{t('admin.metric.courses') || 'Cursos y Talleres'}</span>
-              <strong>{activeCoursesCount}</strong>
-            </div>
-          </div>
-          <div className="metric-card">
-            <FaCircleCheck className="metric-icon text-success" />
-            <div>
-              <span>{t('admin.metric.inscriptions') || 'Inscripciones Totales'}</span>
-              <strong>{totalInscritos}</strong>
-              <small>{confirmadosCount} Pagadas y Confirmadas</small>
-            </div>
-          </div>
-        </div>
-      </section>
-
       {/* Control Visual de Aforo / Sillas por Curso */}
-      <section className="panel">
+      <section className="panel" id="aforo">
         <div className="panel-head" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
             <FaChair />
@@ -353,21 +316,37 @@ export default function AdminDashboard() {
           </div>
         </div>
 
-        <div className="field-label" style={{ maxWidth: '400px', marginBottom: '16px' }}>
-          <span>SELECCIONAR CURSO, TALLER O EVENTO</span>
-          <select
-            className="input"
-            value={effectiveActId}
-            onChange={(e) => setSelectedActId(e.target.value)}
-          >
-            {actividades.map((a) => (
-              <option key={a.id} value={a.id}>
-                {localize(a.titulo, lang)} ({t(`type.${a.tipo}`)}) · Cupo: {a.cupo || 100}
-              </option>
-            ))}
-          </select>
+        <div className="field-row dash-filter-row">
+          <label className="field-label">
+            <span>SELECCIONAR CURSO, TALLER O EVENTO</span>
+            <select
+              className="input"
+              value={effectiveActId}
+              onChange={(e) => setSelectedActId(e.target.value)}
+            >
+              <option value="">— Selecciona un evento —</option>
+              {actividades.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {localize(a.titulo, lang)} ({t(`type.${a.tipo}`)}) · Cupo: {a.cupo || 100}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field-label">
+            <span>PERÍODO DEL ANÁLISIS</span>
+            <select className="input" value={periodMonths} onChange={(e) => setPeriodMonths(Number(e.target.value))}>
+              <option value={6}>Últimos 6 meses</option>
+              <option value={12}>Últimos 12 meses</option>
+              <option value={0}>Todo el tiempo</option>
+            </select>
+          </label>
         </div>
 
+        {!effectiveActId ? (
+          <div className="panel-empty">
+            <p>Selecciona un curso, taller o evento para ver sus sillas y el listado de asistencia.</p>
+          </div>
+        ) : (
         <div className="aforo-layout">
           <div className="aforo-stats">
             <div className="aforo-stat-item is-total">
@@ -511,7 +490,23 @@ export default function AdminDashboard() {
           </div>
           )}
         </div>
+        )}
+
       </section>
+
+      {/* Análisis de datos (opción A) */}
+      <AdminAnalytics
+        inscripciones={inscripciones}
+        facturas={facturas}
+        users={users}
+        actividades={actividades}
+        selectedActId={effectiveActId}
+        periodMonths={periodMonths}
+        onSelectAct={(id) => {
+          setSelectedActId(id)
+          document.getElementById('aforo')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+        }}
+      />
 
       {/* Inscripción Manual / Mismo Día */}
       {openPanel === 'inscripcion' && (

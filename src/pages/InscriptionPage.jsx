@@ -33,6 +33,7 @@ export default function InscriptionPage() {
   const [done, setDone] = useState(null)
   const [selectedEmployees, setSelectedEmployees] = useState([])
   const [showTermsModal, setShowTermsModal] = useState(false)
+  const [step, setStep] = useState(0)
   const [employeesList, setEmployeesList] = useState([])
   const [form, setForm] = useState({
     nombres: '', apellidos: '', dni: '', cedula: '', email: '', telefono: '', telefonoCelular: '',
@@ -196,6 +197,31 @@ export default function InscriptionPage() {
   } = pricing
   const isFree = precioBase <= 0 || totalMonto <= 0
   const precioNum = precioBase
+
+  // Flujo de inscripción en pasos: Datos -> (Factura) -> Pago.
+  const stepKeys = isCompany ? ['datos', 'facturacion', 'pago'] : ['datos', 'pago']
+  const currentStep = stepKeys[Math.min(step, stepKeys.length - 1)]
+  const isLastStep = step >= stepKeys.length - 1
+  const stepLabel = (k) => (k === 'datos' ? 'Datos' : k === 'facturacion' ? 'Facturación' : 'Pago y comprobante')
+
+  const goNext = () => {
+    if (currentStep === 'datos') {
+      if (!form.nombres?.trim() || !form.apellidos?.trim() || !form.dni || !form.email) {
+        setError('Completa los datos obligatorios del participante.')
+        return
+      }
+      if (isCompany && facturaJuridica && (!form.nombreEmpresa || !form.rif)) {
+        setError('Completa los datos de la empresa (nombre y RIF).')
+        return
+      }
+    }
+    if (currentStep === 'facturacion' && isCompany && facturaJuridica && (!form.nombreEmpresa || !form.rif)) {
+      setError('Completa los datos de la empresa (nombre y RIF).')
+      return
+    }
+    setStep((s) => Math.min(s + 1, stepKeys.length - 1))
+  }
+  const goBack = () => setStep((s) => Math.max(0, s - 1))
 
   const toggleSelectEmp = (empId) => {
     setSelectedEmployees((prev) =>
@@ -361,6 +387,18 @@ export default function InscriptionPage() {
           </div>
         )}
 
+        {stepKeys.length > 1 && (
+          <div className="insc-steps">
+            {stepKeys.map((k, i) => (
+              <div key={k} className={`insc-step ${i === step ? 'is-active' : ''} ${i < step ? 'is-done' : ''}`}>
+                <span className="insc-step-dot">{i + 1}</span>
+                <span className="insc-step-label">{stepLabel(k)}</span>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {currentStep === 'datos' && (
         <div className="insc-form-section">
           <h4 className="detail-section-title">Datos personales</h4>
           <div className="field-row">
@@ -394,8 +432,9 @@ export default function InscriptionPage() {
             </label>
           </div>
         </div>
+        )}
 
-        {isCompany && (
+        {isCompany && currentStep === 'datos' && (
           <div className="admin-section" style={{ margin: '16px 0', padding: '16px', background: 'var(--bg-muted)', borderRadius: '10px' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
               <FaUsers className="text-primary" />
@@ -450,6 +489,7 @@ export default function InscriptionPage() {
           </div>
         )}
 
+        {(isCompany ? currentStep === 'facturacion' : currentStep === 'datos') && (
         <div className="insc-form-section">
           <div className="field-label gratis-afiliados-box">
             <Toggle
@@ -534,11 +574,15 @@ export default function InscriptionPage() {
             </label>
           )}
         </div>
+        )}
 
+        {isLastStep && (
         <div className="price-bar">
           <span>{t('insc.total')} {countParticipants > 1 ? `(${countParticipants} participantes)` : ''}</span>
           <strong>{!isFree ? `${CURRENCY}${totalMonto}` : t('detail.free')}</strong>
         </div>
+        )}
+
         {descuentoPorcentaje > 0 && !isFree && (
           <div className="discount-note">
             {t('insc.regularPrice')}: {CURRENCY}{precioBase * countParticipants} · {t('insc.discountApplied')} {descuentoPorcentaje}% ({planAfiliacion === 'corporativo' ? t('aff.corporativo') : t('aff.individual')}) · {t('insc.youSave')} {CURRENCY}{descuentoMonto}
@@ -628,9 +672,28 @@ export default function InscriptionPage() {
 
         {error && <p className="form-error">{error}</p>}
 
-        <button className="btn btn-primary btn-lg btn-block" disabled={busy}>
-          {busy ? t('insc.submitting') : t('insc.submit')}
-        </button>
+        {isLastStep ? (
+          <button type="submit" className="btn btn-primary btn-lg btn-block" disabled={busy}>
+            {busy ? t('insc.submitting') : t('insc.submit')}
+          </button>
+        ) : (
+          <button type="button" className="btn btn-primary btn-lg btn-block" onClick={goNext}>
+            Siguiente
+          </button>
+        )}
+
+        {stepKeys.length > 1 && (
+          <div style={{ display: 'flex', justifyContent: 'space-between', gap: '10px' }}>
+            <button type="button" className="btn btn-outline" onClick={goBack} disabled={step === 0}>
+              Atrás
+            </button>
+            {step > 0 && (
+              <button type="button" className="btn btn-ghost" onClick={() => setStep(0)}>
+                Volver al inicio
+              </button>
+            )}
+          </div>
+        )}
       </form>
 
       {showTermsModal && (

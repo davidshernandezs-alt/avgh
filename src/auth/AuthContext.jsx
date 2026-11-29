@@ -338,6 +338,18 @@ export function AuthProvider({ children }) {
         // Si el correo ya existe en Auth, intentamos iniciar sesión con él y actualizar su perfil
         const signCred = await signInWithEmailAndPassword(currentAuth, userEmail, password)
         const uid = signCred.user.uid
+
+        // Protección: el flujo de registro nunca debe sobrescribir el perfil
+        // de una cuenta de administración (esto era lo que cambiaba los datos).
+        const existingSnap = await get(ref(db, `${DB_ROOT}/users/${uid}`))
+        const existing = existingSnap.val() || {}
+        if (existing.rol === 'admin') {
+          await signOut(currentAuth)
+          const protectedErr = new Error('Este correo pertenece a una cuenta de administración.')
+          protectedErr.code = 'auth/email-already-in-use'
+          throw protectedErr
+        }
+
         const safe = { ...profileData }
         delete safe.confirm
         const updates = {

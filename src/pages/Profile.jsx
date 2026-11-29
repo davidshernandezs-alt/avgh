@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useRef, useState, useEffect } from 'react'
 import { Link, Navigate } from 'react-router-dom'
 import { ref, update } from 'firebase/database'
 import { db, DB_ROOT } from '../firebase'
@@ -14,8 +14,9 @@ import {
   FaFilePdf,
   FaImage,
   FaAward,
+  FaCircleCheck,
   FaLock,
-  FaCircleCheck
+  FaPowerOff
 } from 'react-icons/fa6'
 import { useLang } from '../i18n'
 import { useAuth } from '../auth/AuthContext'
@@ -36,6 +37,40 @@ const paymentLabels = {
   cash: 'insc.payment.cash',
   card: 'insc.payment.card'
 }
+
+// Formateo de entrada: cédula (12345678 -> 1234.5678), RIF (J12345678 -> J-12345678), teléfono (0412 123 4567)
+const maskDni = (v = '') => {
+  const d = String(v).replace(/\D/g, '').slice(0, 8)
+  return d.length > 4 ? `${d.slice(0, 4)}.${d.slice(4)}` : d
+}
+
+const maskRif = (v = '') => {
+  const r = String(v).toUpperCase().replace(/[^A-Z0-9-]/g, '')
+  if (r && /^[A-Z]$/.test(r)) return r + '-'
+  const m = r.match(/^([A-Z])-?(\d{1,8})-?(\d?)$/)
+  if (!m) return r
+  const letter = m[1]
+  const digits = m[2] || ''
+  const check = m[3] || ''
+  return check ? `${letter}-${digits}-${check}` : (digits ? `${letter}-${digits}` : letter)
+}
+
+const maskPhone = (v = '') => {
+  const d = String(v).replace(/\D/g, '').slice(0, 11)
+  if (!d) return ''
+  if (d.startsWith('0') && d.length > 1) {
+    const area = d.slice(1, 4)
+    const mid = d.slice(4, 7)
+    const num = d.slice(7, 11)
+    let out = `0${area}`
+    if (mid) out += ` ${mid}`
+    if (num) out += ` ${num}`
+    return out
+  }
+  return d.replace(/(\d{3})(?=\d)/g, '$1 ').trim()
+}
+
+const maskEmail = (v = '') => String(v).trim().toLowerCase()
 
 function ReceiptUpload({ factura, uid }) {
   const { t } = useLang()
@@ -112,7 +147,7 @@ function ReceiptUpload({ factura, uid }) {
 }
 
 export default function Profile() {
-  const { user, profile, loading, updateProfileData, changePassword } = useAuth()
+  const { user, profile, loading, updateProfileData, logout } = useAuth()
   const { lang, t } = useLang()
   const { items: inscripciones, loading: loadingInsc } = useMyInscriptions(user?.uid)
   const { items: facturas, loading: loadingFact } = useMyFacturas(user?.uid)
@@ -129,12 +164,21 @@ export default function Profile() {
   const [reading, setReading] = useState(false)
   const [showQr, setShowQr] = useState(null)
   const [showCert, setShowCert] = useState(null)
-  const [passForm, setPassForm] = useState({ current: '', next: '', confirm: '' })
-  const [passMsg, setPassMsg] = useState('')
-  const [passBusy, setPassBusy] = useState(false)
   const [surveyBusy, setSurveyBusy] = useState(null)
   const [showSurvey, setShowSurvey] = useState(null)
   const [notifOculta, setNotifOculta] = useState(false)
+  const [drawerOpen, setDrawerOpen] = useState(false)
+
+  useEffect(() => {
+    const onEdit = () => startEdit()
+    const onOpen = () => setDrawerOpen(true)
+    window.addEventListener('avgh:profile-edit', onEdit)
+    window.addEventListener('avgh:open-user-menu', onOpen)
+    return () => {
+      window.removeEventListener('avgh:profile-edit', onEdit)
+      window.removeEventListener('avgh:open-user-menu', onOpen)
+    }
+  }, [profile])
 
   // Inscripción recién aprobada por el admin: aviso pendiente en el perfil.
   const notifAprobacion = inscripciones.find(
@@ -176,33 +220,6 @@ export default function Profile() {
       setSaved(true)
     } finally {
       setBusy(false)
-    }
-  }
-
-  const handleChangePassword = async (e) => {
-    e.preventDefault()
-    setPassMsg('')
-    if (passForm.next !== passForm.confirm) {
-      setPassMsg('Las contraseñas nuevas no coinciden.')
-      return
-    }
-    if (passForm.next.length < 6) {
-      setPassMsg('La contraseña debe tener al menos 6 caracteres.')
-      return
-    }
-    setPassBusy(true)
-    try {
-      await changePassword(passForm.current, passForm.next)
-      setPassForm({ current: '', next: '', confirm: '' })
-      setPassMsg('Contraseña actualizada correctamente.')
-    } catch (err) {
-      setPassMsg(
-        err?.code === 'auth/wrong-password' || err?.code === 'auth/invalid-credential'
-          ? 'La contraseña actual es incorrecta.'
-          : 'No se pudo cambiar la contraseña. Intenta de nuevo.'
-      )
-    } finally {
-      setPassBusy(false)
     }
   }
 
@@ -396,16 +413,16 @@ export default function Profile() {
             </div>
             <label className="field-label">
               <span>{t('home.phone')}</span>
-              <input className="input" value={form.telefono} onChange={(e) => setForm({ ...form, telefono: e.target.value })} required />
+              <input className="input" value={form.telefono} onChange={(e) => setForm({ ...form, telefono: maskPhone(e.target.value) })} required />
             </label>
             <div className="field-row">
               <label className="field-label">
                 <span>{t('profile.dni')} <em>({t('profile.dniHint')})</em></span>
-                <input className="input" value={form.dni} onChange={(e) => setForm({ ...form, dni: e.target.value })} />
+                <input className="input" value={form.dni} onChange={(e) => setForm({ ...form, dni: maskDni(e.target.value) })} />
               </label>
               <label className="field-label">
                 <span>{t('home.email')}</span>
-                <input type="email" className="input" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} required />
+                <input type="email" className="input" value={form.email} onChange={(e) => setForm({ ...form, email: maskEmail(e.target.value) })} required />
               </label>
             </div>
             <div className="field-row">
@@ -467,11 +484,11 @@ export default function Profile() {
                 <div className="field-row">
                   <label className="field-label">
                     <span>{t('home.rif')}</span>
-                    <input className="input" value={form.rif ?? ''} onChange={(e) => setForm({ ...form, rif: e.target.value })} />
+                    <input className="input" value={form.rif ?? ''} onChange={(e) => setForm({ ...form, rif: maskRif(e.target.value) })} />
                   </label>
                   <label className="field-label">
                     <span>{t('home.cedula')}</span>
-                    <input className="input" value={form.cedula ?? ''} onChange={(e) => setForm({ ...form, cedula: e.target.value })} />
+                    <input className="input" value={form.cedula ?? ''} onChange={(e) => setForm({ ...form, cedula: maskDni(e.target.value) })} />
                   </label>
                 </div>
                 <label className="field-label">
@@ -481,11 +498,11 @@ export default function Profile() {
                 <div className="field-row">
                   <label className="field-label">
                     <span>{t('home.telefonoCelular')}</span>
-                    <input className="input" value={form.telefonoCelular ?? ''} onChange={(e) => setForm({ ...form, telefonoCelular: e.target.value })} />
+                    <input className="input" value={form.telefonoCelular ?? ''} onChange={(e) => setForm({ ...form, telefonoCelular: maskPhone(e.target.value) })} />
                   </label>
                   <label className="field-label">
                     <span>{t('home.telefonoEmpresa')}</span>
-                    <input className="input" value={form.telefonoEmpresa ?? ''} onChange={(e) => setForm({ ...form, telefonoEmpresa: e.target.value })} />
+                    <input className="input" value={form.telefonoEmpresa ?? ''} onChange={(e) => setForm({ ...form, telefonoEmpresa: maskPhone(e.target.value) })} />
                   </label>
                 </div>
                 <label className="field-label">
@@ -507,7 +524,7 @@ export default function Profile() {
                   </label>
                   <label className="field-label">
                     <span>{t('home.contactoFacturaEmail')}</span>
-                    <input className="input" value={form.contactoFacturaEmail ?? ''} onChange={(e) => setForm({ ...form, contactoFacturaEmail: e.target.value })} />
+                    <input className="input" value={form.contactoFacturaEmail ?? ''} onChange={(e) => setForm({ ...form, contactoFacturaEmail: maskEmail(e.target.value) })} />
                   </label>
                 </div>
                 <div className="field-row">
@@ -517,7 +534,7 @@ export default function Profile() {
                   </label>
                   <label className="field-label">
                     <span>{t('home.responsableTelefono')}</span>
-                    <input className="input" value={form.responsableTelefono ?? ''} onChange={(e) => setForm({ ...form, responsableTelefono: e.target.value })} />
+                    <input className="input" value={form.responsableTelefono ?? ''} onChange={(e) => setForm({ ...form, responsableTelefono: maskPhone(e.target.value) })} />
                   </label>
                 </div>
                 <div className="field-label">
@@ -663,6 +680,7 @@ export default function Profile() {
             <p>{certificates.length === 0
               ? t('profile.certificatesEmpty')
               : 'Responde la encuesta de satisfacción de la actividad para poder ver y descargar tu certificado.'}</p>
+            <Link to="/catalog/event" className="btn btn-primary btn-sm">{t('profile.browseCourses')}</Link>
           </div>
         ) : (
           <ul className="list">
@@ -702,7 +720,10 @@ export default function Profile() {
         {loadingFact ? (
           <div className="loading">{t('cat.loading')}</div>
         ) : facturas.length === 0 ? (
-          <div className="panel-empty"><p>{t('profile.noInvoices')}</p></div>
+          <div className="panel-empty">
+            <p>{t('profile.noInvoices')}</p>
+            <Link to="/catalog/event" className="btn btn-primary btn-sm">{t('profile.browseCourses')}</Link>
+          </div>
         ) : (
           <ul className="list">
             {facturas
@@ -733,58 +754,7 @@ export default function Profile() {
         )}
       </section>
 
-      {/* Cambiar contraseña (debajo de Facturas y pagos) */}
-      <section className="panel">
-        <div className="panel-head">
-          <FaLock />
-          <h3>Cambiar contraseña</h3>
-        </div>
-        <p className="auth-hint">
-          Si te registraron en un curso o empresa, tu clave inicial es tu cédula (sin puntos ni guiones).
-          Cámbiala aquí cuando quieras.
-        </p>
-        <form className="form form-pad" onSubmit={handleChangePassword}>
-          <div className="field-row">
-            <label className="field-label">
-              <span>Contraseña actual</span>
-              <input
-                type="password"
-                className="input"
-                value={passForm.current}
-                onChange={(e) => setPassForm({ ...passForm, current: e.target.value })}
-                required
-              />
-            </label>
-            <label className="field-label">
-              <span>Nueva contraseña</span>
-              <input
-                type="password"
-                className="input"
-                value={passForm.next}
-                onChange={(e) => setPassForm({ ...passForm, next: e.target.value })}
-                required
-              />
-            </label>
-            <label className="field-label">
-              <span>Confirmar nueva contraseña</span>
-              <input
-                type="password"
-                className="input"
-                value={passForm.confirm}
-                onChange={(e) => setPassForm({ ...passForm, confirm: e.target.value })}
-                required
-              />
-            </label>
-          </div>
-          {passMsg && <p className={passMsg.includes('correctamente') ? 'form-success' : 'form-error'}>{passMsg}</p>}
-          <div className="btn-row" style={{ marginTop: '12px' }}>
-            <button type="submit" className="btn btn-primary" disabled={passBusy}>
-              {passBusy ? '...' : <><FaLock /> Cambiar contraseña</>}
-            </button>
-          </div>
-        </form>
-      </section>
-
+      {/* Cambiar contraseña (se abre desde el menú de usuario) */}
       {showQr && (
         <TicketModal
           user={{ uid: user?.uid, email: user?.email, ...profile }}
@@ -818,6 +788,31 @@ export default function Profile() {
             setSaved(true)
           }}
         />
+      )}
+
+      {drawerOpen && (
+        <div className="admin-sidebar-overlay" onClick={() => setDrawerOpen(false)}>
+          <aside className="admin-sidebar admin-sidebar-drawer" onClick={(e) => e.stopPropagation()}>
+            <div className="admin-sidebar-drawer-head">
+              <strong>Menú</strong>
+              <button className="btn-icon" onClick={() => setDrawerOpen(false)} aria-label="Cerrar menú">
+                <FaXmark />
+              </button>
+            </div>
+            <button className="admin-side-action" onClick={() => { setDrawerOpen(false); startEdit() }}>
+              <FaUserPen /> Editar datos
+            </button>
+            <button className="admin-side-action" onClick={() => {
+              setDrawerOpen(false)
+              window.dispatchEvent(new Event('avgh:open-password-modal'))
+            }}>
+              <FaLock /> Cambiar contraseña
+            </button>
+            <button className="admin-side-logout" onClick={() => { setDrawerOpen(false); logout() }}>
+              <FaPowerOff /> Cerrar sesión
+            </button>
+          </aside>
+        </div>
       )}
     </div>
   )

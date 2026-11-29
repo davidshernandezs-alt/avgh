@@ -21,7 +21,7 @@ export const SOCIAL = {
   facebook: 'https://www.facebook.com/groups/15033432013/',
   x: 'https://x.com/AVGH_RRHH',
   youtube: 'https://www.youtube.com/@avghrrhh',
-  whatsapp: ''
+  whatsapp: 'https://wa.link/6thbnz'
 }
 
 export const CONTACT = {
