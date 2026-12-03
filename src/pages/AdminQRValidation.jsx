@@ -240,6 +240,11 @@ export default function AdminQRValidation() {
         setBusy(false)
         return
       }
+      if (insc.estado && !['confirmada', 'aprobada'].includes(insc.estado)) {
+        setError('Esta inscripción aún no ha sido aprobada por el administrador. Apruébala antes de validar la asistencia.')
+        setBusy(false)
+        return
+      }
       foundUid = foundUid || uid
 
       // Los inscritos manualmente/importados pueden no tener nodo en /users.

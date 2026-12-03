@@ -146,6 +146,7 @@ export default function Header() {
         <NavLink to="/catalog/event">{t('nav.events')}</NavLink>
         <NavLink to="/catalog/course">{t('nav.courses')}</NavLink>
         <NavLink to="/catalog/workshop">{t('nav.workshops')}</NavLink>
+        <NavLink to="/catalog/asamblea">{t('nav.asamblea')}</NavLink>
         {user ? (
           <>
             <NavLink to="/perfil" className="nav-profile-link">

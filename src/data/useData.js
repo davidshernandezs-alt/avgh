@@ -409,7 +409,8 @@ export async function setInscripcionEstado({ uid, actividadId, estado, nota, con
     // Aprobar la inscripción NO significa que el pago esté validado.
     // La factura solo se marca como pagada cuando el admin lo confirma
     // desde Facturación / Pagos (confirmarPago: true).
-    if (confirmarPago && estado === 'confirmada') {
+    const montoInsc = Number(snap.val()?.monto) || 0
+    if (estado === 'confirmada' && (confirmarPago || montoInsc === 0)) {
       updates[`${DB_ROOT}/facturas/${uid}/${facturaId}/estado`] = 'completada'
       updates[`${DB_ROOT}/facturas/${uid}/${facturaId}/validadaFecha`] = Date.now()
     } else if (estado === 'rechazada') {

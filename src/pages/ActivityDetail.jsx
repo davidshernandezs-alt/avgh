@@ -1,8 +1,9 @@
 import { Link, useParams, useNavigate } from 'react-router-dom'
 import { FaArrowLeft, FaCalendarDay, FaClock, FaUserGraduate, FaUsers, FaSackDollar, FaBullseye, FaListUl, FaChalkboardUser, FaUserCheck, FaLocationDot, FaDownload, FaFilePdf } from 'react-icons/fa6'
+import { useState } from 'react'
 import { useLang } from '../i18n'
 import { useAuth } from '../auth/AuthContext'
-import { useActivity, useAffiliationConfig, useMyInscriptions, useInscripcionesCount } from '../data/useData'
+import { useActivity, useAffiliationConfig, useMyInscriptions, useInscripcionesCount, createInscription } from '../data/useData'
 import { calcularPrecioInscripcion, tipoAsistenteEn } from '../data/pricing'
 import { formatDate } from '../components/ActivityCard'
 import AttachmentButtons from '../components/AttachmentButtons'
@@ -35,6 +36,7 @@ export default function ActivityDetail() {
         : profile?.perfilAsistente === 'facilitador' ? 'facilitador' : '')
   })
   const navigate = useNavigate()
+  const [busy, setBusy] = useState(false)
 
   if (loading) return <div className="page"><div className="loading">{t('cat.loading')}</div></div>
 
@@ -65,6 +67,40 @@ export default function ActivityDetail() {
         ? t(`detail.modality.${item.modalidad}`)
         : ''
 
+  const esAsamblea = item.tipo === 'asamblea'
+  const inscripcionAct = misInscripciones.find((i) => i.actividadId === id)
+  const esAfiliadoActivo = profile?.afiliado === true && !profile?.bloqueado
+
+  const confirmarAsamblea = async () => {
+    if (!user?.uid) return
+    if (!esAfiliadoActivo) return
+    setBusy(true)
+    try {
+      await createInscription({
+        uid: user.uid,
+        actividad: item,
+        user: {
+          nombres: profile?.nombres || '',
+          apellidos: profile?.apellidos || '',
+          dni: profile?.dni || profile?.cedula || '',
+          email: profile?.email || user.email || '',
+          telefono: profile?.telefono || profile?.telefonoCelular || '',
+          empresa: profile?.nombreEmpresa || profile?.empresa || ''
+        },
+        metodoPago: 'gratis',
+        estado: 'pendiente',
+        monto: 0,
+        tipoAsistente: 'regular',
+        afiliado: true,
+        planAfiliacion: profile?.tipoAfiliacion || profile?.planAfiliacion || 'individual'
+      })
+    } catch (err) {
+      window.alert(err?.message || 'No se pudo confirmar la asistencia.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   return (
     <div className="page">
       <div className="page-head">
@@ -87,7 +123,33 @@ export default function ActivityDetail() {
       </div>
 
       <div className="detail-enroll-top">
-        {user ? (
+        {esAsamblea ? (
+          !user ? (
+            <div className="detail-login-msg">
+              <p>Inicia sesión para confirmar tu asistencia a la asamblea.</p>
+              <Link to="/" className="btn btn-primary btn-block">{t('detail.loginNow')}</Link>
+            </div>
+          ) : !esAfiliadoActivo ? (
+            <div className="detail-login-msg">
+              <p>Esta asamblea es para afiliados. Puedes verla, pero debes afiliarte para confirmar tu asistencia.</p>
+              <Link to="/afiliacion" className="btn btn-primary btn-block">Afiliarme</Link>
+            </div>
+          ) : inscripcionAct?.estado === 'confirmada' ? (
+            <div className="detail-login-msg">
+              <p>✅ Tu asistencia fue aprobada. Ya puedes ver tu QR en tu perfil.</p>
+              <Link to="/perfil" className="btn btn-primary btn-block">Ir a mi perfil</Link>
+            </div>
+          ) : inscripcionAct ? (
+            <div className="detail-login-msg">
+              <p>✅ Asistencia confirmada. El administrador debe aprobarla para habilitar tu QR.</p>
+              <Link to="/perfil" className="btn btn-outline btn-block">Ver en mi perfil</Link>
+            </div>
+          ) : (
+            <button className="btn btn-primary btn-lg btn-block" onClick={confirmarAsamblea} disabled={busy || disponibles === 0}>
+              {busy ? '...' : disponibles === 0 ? 'Cupo completo' : 'Confirmar asistencia'}
+            </button>
+          )
+        ) : user ? (
           <button className="btn btn-primary btn-lg btn-block" onClick={() => navigate(`/inscribirse/${tipo}/${id}`)} disabled={disponibles === 0}>
             {disponibles === 0 ? 'Cupo completo' : t('detail.inscribirse')}
           </button>

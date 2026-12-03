@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { Link, Navigate, useParams } from 'react-router-dom'
 import { FaArrowLeft, FaCircleCheck, FaXmark, FaUsers, FaUserCheck } from 'react-icons/fa6'
 import { ref, onValue, set } from 'firebase/database'
 import { db, DB_ROOT } from '../firebase'
@@ -127,6 +127,10 @@ export default function InscriptionPage() {
         </div>
       </div>
     )
+  }
+
+  if (item.tipo === 'asamblea') {
+    return <Navigate to={`/actividad/asamblea/${id}`} replace />
   }
 
   const title = item.titulo && typeof item.titulo === 'object' ? item.titulo[lang] : item.titulo

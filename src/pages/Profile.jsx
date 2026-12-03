@@ -20,7 +20,7 @@ import {
 } from 'react-icons/fa6'
 import { useLang } from '../i18n'
 import { useAuth } from '../auth/AuthContext'
-import { useMyInscriptions, useMyFacturas, useActivities, useUserCertificates, uploadComprobante } from '../data/useData'
+import { useMyInscriptions, useMyFacturas, useActivities, useUserCertificates, uploadComprobante, createInscription } from '../data/useData'
 import SurveyModal from '../components/SurveyModal'
 import UserQuestions from '../components/UserQuestions'
 import { formatDate } from '../components/ActivityCard'
@@ -168,6 +168,7 @@ export default function Profile() {
   const [showSurvey, setShowSurvey] = useState(null)
   const [notifOculta, setNotifOculta] = useState(false)
   const [drawerOpen, setDrawerOpen] = useState(false)
+  const [asambleaBusy, setAsambleaBusy] = useState('')
 
   useEffect(() => {
     const onEdit = () => startEdit()
@@ -297,6 +298,50 @@ export default function Profile() {
   const esAfiliadoCorporativo = profile?.afiliado === true && profile?.tipoAfiliacion === 'corporativo'
   const mostrarBloqueEmpresa = profile?.tipoPersona === 'juridico' || esAfiliadoCorporativo
   const empresaNombre = profile?.nombreEmpresa || profile?.empresa || ''
+  const esAfiliadoActivo = profile?.afiliado === true && !profile?.bloqueado
+  const asambleasActivas = actividades.filter((a) => {
+    if (a.tipo !== 'asamblea') return false
+    const ts = a.fechaInicio ? Number(a.fechaInicio) : null
+    if (!ts) return true
+    const hoy = new Date(); hoy.setHours(0, 0, 0, 0)
+    return ts >= hoy.getTime() - 86400000
+  })
+  const asambleasPendientes = asambleasActivas.filter(
+    (a) => !inscripciones.some((i) => i.actividadId === a.id)
+  )
+
+  const confirmarAsamblea = async (act) => {
+    if (!user?.uid || !act?.id) return
+    if (!esAfiliadoActivo) {
+      window.alert('Debes estar afiliado y activo para confirmar tu asistencia a la asamblea.')
+      return
+    }
+    setAsambleaBusy(act.id)
+    try {
+      await createInscription({
+        uid: user.uid,
+        actividad: act,
+        user: {
+          nombres: profile?.nombres || '',
+          apellidos: profile?.apellidos || '',
+          dni: profile?.dni || profile?.cedula || '',
+          email: profile?.email || user.email || '',
+          telefono: profile?.telefono || profile?.telefonoCelular || '',
+          empresa: profile?.nombreEmpresa || profile?.empresa || ''
+        },
+        metodoPago: 'gratis',
+        estado: 'pendiente',
+        monto: 0,
+        tipoAsistente: 'regular',
+        afiliado: true,
+        planAfiliacion: profile?.tipoAfiliacion || profile?.planAfiliacion || 'individual'
+      })
+    } catch (err) {
+      window.alert(err?.message || 'No se pudo confirmar tu asistencia. Intenta de nuevo.')
+    } finally {
+      setAsambleaBusy('')
+    }
+  }
 
   return (
     <div className="page">
@@ -337,6 +382,41 @@ export default function Profile() {
             </button>
           </div>
         </div>
+      )}
+
+      {esAfiliadoActivo && asambleasPendientes.length > 0 && (
+        <section className="panel" style={{ marginBottom: '16px', borderLeft: '4px solid var(--navy)' }}>
+          <div className="panel-head">
+            <FaCircleCheck />
+            <h3>Confirma tu asistencia a la Asamblea</h3>
+          </div>
+          <p className="auth-hint">
+            Tienes asambleas disponibles. Confirma tu asistencia para que el administrador pueda aprobar tu participación y habilitar tu QR.
+          </p>
+          <ul className="list">
+            {asambleasPendientes.map((a) => (
+              <li key={a.id} className="list-item flex-wrap">
+                <div className="list-main">
+                  <strong>{actTitle(a.id)}</strong>
+                  <span className="list-sub">
+                    {a.fechaInicio ? formatDate(a.fechaInicio, lang) : 'Fecha por confirmar'}
+                    {a.modalidad ? ` · ${a.modalidad}` : ''}
+                  </span>
+                </div>
+                <div className="profile-insc-actions">
+                  <Link to={`/actividad/asamblea/${a.id}`} className="btn btn-outline btn-sm">Ver</Link>
+                  <button
+                    className="btn btn-primary btn-sm"
+                    disabled={asambleaBusy === a.id}
+                    onClick={() => confirmarAsamblea(a)}
+                  >
+                    {asambleaBusy === a.id ? '...' : 'Confirmar asistencia'}
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
 
       {/* Datos personales */}

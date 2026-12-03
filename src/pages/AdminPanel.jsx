@@ -675,6 +675,7 @@ function ActivityForm({ initial, onCancel }) {
               <option value="course">{t('type.course')}</option>
               <option value="workshop">{t('type.workshop')}</option>
               <option value="event">{t('type.event')}</option>
+              <option value="asamblea">{t('type.asamblea')}</option>
             </select>
           </label>
           <label className="field-label">
@@ -857,6 +858,7 @@ function ActivityForm({ initial, onCancel }) {
 function CoursesTab() {
   const { t, lang } = useLang()
   const { items: actividades, loading } = useActivities()
+  const { rows: inscRows } = useAllInscripciones()
   const [editing, setEditing] = useState(null)
   const [busyId, setBusyId] = useState('')
 
@@ -902,6 +904,16 @@ function CoursesTab() {
                   <span className="list-sub">
                     {t(`type.${a.tipo}`)} · {a.duracion} · {t(`detail.modality.${a.modalidad}`)}
                   </span>
+                  {a.tipo === 'asamblea' && (() => {
+                    const rows = inscRows.filter((r) => r.actividadId === a.id)
+                    const confirmados = rows.filter((r) => r.estado === 'confirmada').length
+                    const pendientes = rows.filter((r) => r.estado === 'pendiente').length
+                    return (
+                      <span className="list-sub" style={{ display: 'block', marginTop: '4px', color: 'var(--navy)', fontWeight: 600 }}>
+                        Asistencia: {confirmados} aprobada(s) · {pendientes} pendiente(s) de aprobación · {rows.length} total
+                      </span>
+                    )
+                  })()}
                 </div>
                 <div className="btn-row btn-row-sm">
                   <button className="btn-icon" onClick={() => setEditing(a)} title={t('admin.editActivity')}>

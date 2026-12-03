@@ -12,7 +12,8 @@ export default function Catalog() {
   const meta = {
     course: { title: t('cat.course.title'), subtitle: t('cat.course.subtitle') },
     workshop: { title: t('cat.workshop.title'), subtitle: t('cat.workshop.subtitle') },
-    event: { title: t('cat.event.title'), subtitle: t('cat.events.subtitle') }
+    event: { title: t('cat.event.title'), subtitle: t('cat.events.subtitle') },
+    asamblea: { title: t('cat.asamblea.title'), subtitle: t('cat.asamblea.subtitle') }
   }[tipo] || { title: t('type.courses'), subtitle: '' }
 
   return (
