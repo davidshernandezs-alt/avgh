@@ -12,7 +12,8 @@ import {
   FaUserPen,
   FaLock,
   FaPowerOff,
-  FaChartPie
+  FaChartPie,
+  FaXmark
 } from 'react-icons/fa6'
 import { useLang } from '../i18n'
 import { useAuth } from '../auth/AuthContext'
@@ -40,6 +41,7 @@ export default function Header() {
   const location = useLocation()
   const isAdmin = location.hash.includes('/admin') || location.pathname.includes('/admin')
   const [menuOpen, setMenuOpen] = useState(false)
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [passwordModalOpen, setPasswordModalOpen] = useState(false)
 
   useEffect(() => {
@@ -48,6 +50,11 @@ export default function Header() {
     return () => window.removeEventListener('avgh:open-password-modal', open)
   }, [])
 
+  useEffect(() => {
+    setMobileMenuOpen(false)
+    setMenuOpen(false)
+  }, [location.pathname, location.hash])
+
   const handleLogout = async () => {
     await logout()
     navigate('/')
@@ -55,6 +62,7 @@ export default function Header() {
 
   const goToProfile = (action) => {
     setMenuOpen(false)
+    setMobileMenuOpen(false)
     navigate('/perfil')
     window.setTimeout(() => {
       if (action === 'edit') window.dispatchEvent(new Event('avgh:profile-edit'))
@@ -110,7 +118,7 @@ export default function Header() {
               onClick={() => {
                 if (window.matchMedia('(max-width: 900px)').matches) {
                   setMenuOpen(false)
-                  window.dispatchEvent(new Event('avgh:open-user-menu'))
+                  setMobileMenuOpen(true)
                 } else {
                   setMenuOpen((v) => !v)
                 }
@@ -160,6 +168,33 @@ export default function Header() {
           </NavLink>
         )}
       </nav>
+
+      {mobileMenuOpen && (
+        <div className="admin-sidebar-overlay" onClick={() => setMobileMenuOpen(false)}>
+          <aside className="admin-sidebar admin-sidebar-drawer" onClick={(e) => e.stopPropagation()}>
+            <div className="admin-sidebar-drawer-head">
+              <strong>Menú</strong>
+              <button className="btn-icon" onClick={() => setMobileMenuOpen(false)} aria-label="Cerrar menú">
+                <FaXmark />
+              </button>
+            </div>
+            <button className="admin-side-action" onClick={() => goToProfile('edit')}>
+              <FaUserPen /> Editar datos
+            </button>
+            <button className="admin-side-action" onClick={() => { setMobileMenuOpen(false); setPasswordModalOpen(true) }}>
+              <FaLock /> Cambiar contraseña
+            </button>
+            {isAdmin && (
+              <button className="admin-side-action" onClick={() => { setMobileMenuOpen(false); window.dispatchEvent(new Event('avgh:open-admin-menu')) }}>
+                <FaChartPie /> Secciones del panel
+              </button>
+            )}
+            <button className="admin-side-logout" onClick={() => { setMobileMenuOpen(false); handleLogout() }}>
+              <FaPowerOff /> Cerrar sesión
+            </button>
+          </aside>
+        </div>
+      )}
 
       {passwordModalOpen && (
         <ChangePasswordModal onClose={() => setPasswordModalOpen(false)} />
