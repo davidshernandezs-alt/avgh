@@ -15,6 +15,7 @@ function buildPlanForm(custom, defaults) {
 
 function buildForm(config) {
   return {
+    ivaPorcentaje: config?.ivaPorcentaje ?? AFFILIATION_DEFAULTS.ivaPorcentaje,
     introTitulo: config?.introTitulo || AFFILIATION_DEFAULTS.introTitulo,
     introTexto: config?.introTexto || AFFILIATION_DEFAULTS.introTexto,
     individual: buildPlanForm(config?.individual, AFFILIATION_DEFAULTS.individual),
@@ -26,6 +27,7 @@ function serializePlan(plan) {
   return {
     ...plan,
     precioMonto: Number(plan.precioMonto) || 0,
+    precioAnualMonto: Number(plan.precioAnualMonto) || 0,
     descuentoEventos: Math.max(0, Math.min(100, Number(plan.descuentoEventos) || 0)),
     beneficios: toLines(plan.beneficios),
     requisitos: toLines(plan.requisitos)
@@ -54,6 +56,7 @@ export default function AdminAffiliationConfig() {
     setError('')
     try {
       await saveAffiliationConfig({
+        ivaPorcentaje: Math.max(0, Math.min(100, Number(form.ivaPorcentaje) || 0)),
         introTitulo: form.introTitulo.trim(),
         introTexto: form.introTexto.trim(),
         individual: serializePlan(form.individual),
@@ -98,6 +101,18 @@ export default function AdminAffiliationConfig() {
         </div>
 
         <h4>Presentación general</h4>
+        <label className="field-label">
+          <span>Porcentaje de IVA (%) — aplica a afiliaciones y a precios de eventos</span>
+          <input
+            type="number"
+            min="0"
+            max="100"
+            step="0.1"
+            className="input"
+            value={form.ivaPorcentaje}
+            onChange={(e) => setForm((prev) => ({ ...prev, ivaPorcentaje: e.target.value }))}
+          />
+        </label>
         <label className="field-label">
           <span>Título principal</span>
           <input
@@ -200,6 +215,29 @@ export default function AdminAffiliationConfig() {
                     plan es cotización a medida.
                   </em>
                 </label>
+
+                <div className="field-row">
+                  <label className="field-label">
+                    <span>Precio anual (texto)</span>
+                    <input
+                      className="input"
+                      value={plan.precioAnual ?? plan.precio}
+                      onChange={(e) => updatePlan(planKey, 'precioAnual', e.target.value)}
+                      placeholder="Ej. $108,00 + IVA"
+                    />
+                  </label>
+                  <label className="field-label">
+                    <span>Precio anual (monto)</span>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      className="input"
+                      value={plan.precioAnualMonto ?? plan.precioMonto ?? 0}
+                      onChange={(e) => updatePlan(planKey, 'precioAnualMonto', e.target.value)}
+                    />
+                  </label>
+                </div>
 
                 <label className="field-label">
                   <span>Descuento en eventos, cursos y talleres (%)</span>

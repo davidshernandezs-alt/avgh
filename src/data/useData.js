@@ -690,12 +690,20 @@ function approvedProfileFields(request, now, adminUid, nota = '') {
       ...withoutEmpty({
         tipoPersona: 'juridico',
         nombreEmpresa: request.razonSocial || request.nombreEmpresa,
+        empresa: request.razonSocial || request.nombreEmpresa,
         rif: request.rif,
         email: request.emailCorp || request.email,
         telefono: request.telefonos || request.telefono,
         telefonoEmpresa: request.telefonos,
         direccionFiscal: request.direccion,
+        direccionOficina: request.direccion,
+        ciudad: request.ciudad,
+        estado: request.estado,
         cargo: request.contactoCargo,
+        contactoFacturaNombre: request.contactoNombres || request.gerenteNombres,
+        contactoFacturaEmail: request.contactoEmail || request.emailCorp || request.email,
+        responsableNombre: request.gerenteNombres || request.adminNombres || request.contactoNombres,
+        responsableTelefono: request.gerenteTels || request.gerenteMovil || request.adminTels || request.contactoTels,
         nombres: request.contactoNombres || request.gerenteNombres,
         apellidos: request.contactoApellidos || request.gerenteApellidos,
         dni: request.contactoDni || request.gerenteDni
@@ -738,6 +746,18 @@ export async function approveAffiliationRequest({ uid, request, adminUid, nota =
   if (request.facturaId) {
     updates[`${DB_ROOT}/facturas/${uid}/${request.facturaId}/estado`] = 'completada'
     updates[`${DB_ROOT}/facturas/${uid}/${request.facturaId}/validadaFecha`] = now
+
+    // Si la solicitud tiene datos de facturación guardados en la factura,
+    // los copiamos al perfil para que se sincronicen con los empleados.
+    try {
+      const facSnap = await get(ref(db, `${DB_ROOT}/facturas/${uid}/${request.facturaId}`))
+      const facturacion = facSnap.val()?.facturacion || {}
+      Object.entries(facturacion).forEach(([key, value]) => {
+        if (value && typeof value !== 'object') updates[`${DB_ROOT}/users/${uid}/${key}`] = value
+      })
+    } catch {
+      /* ignore */
+    }
   }
 
   await update(ref(db, '/'), updates)
@@ -1088,6 +1108,37 @@ export async function deleteUserAccount(uid) {
   updates[`${DB_ROOT}/inscripciones/${uid}`] = null
   updates[`${DB_ROOT}/facturas/${uid}`] = null
   await update(ref(db, '/'), updates)
+}
+
+// Configuración de encuesta por evento. Si no existe, se usan las preguntas por defecto.
+export function useSurveyConfig(actividadId) {
+  const [config, setConfig] = useState(null)
+  useEffect(() => {
+    if (!actividadId) {
+      setConfig(null)
+      return undefined
+    }
+    const r = ref(db, `${DB_ROOT}/config/encuestas/${actividadId}`)
+    let active = true
+    const h = onValue(r, (snap) => {
+      if (!active) return
+      const val = snap.val()
+      setConfig(val && Array.isArray(val.questions) ? val : null)
+    }, () => { if (active) setConfig(null) })
+    return () => { active = false; off(r, 'value', h) }
+  }, [actividadId])
+  return config
+}
+
+export function useCertificateTemplate() {
+  const [template, setTemplate] = useState(null)
+  useEffect(() => {
+    const r = ref(db, `${DB_ROOT}/config/certificadoPlantilla`)
+    let active = true
+    const h = onValue(r, (snap) => { if (active) setTemplate(snap.val() || null) }, () => { if (active) setTemplate(null) })
+    return () => { active = false; off(r, 'value', h) }
+  }, [])
+  return template
 }
 
 // ============ NOTICIAS / POSTS ============

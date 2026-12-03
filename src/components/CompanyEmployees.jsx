@@ -1,12 +1,20 @@
 import { useState, useRef, useEffect } from 'react'
 import { FaUserPlus, FaQrcode, FaTrash, FaIdCard, FaBuilding, FaFileExcel, FaBook, FaCheck } from 'react-icons/fa6'
-import { ref, onValue, set, push, remove, get } from 'firebase/database'
+import { ref, onValue, set, push, remove, get, update } from 'firebase/database'
 import { db, DB_ROOT } from '../firebase'
 import { useLang } from '../i18n'
 import { useActivities, createInscription } from '../data/useData'
 import { localize } from '../utils/localized'
 import TicketModal from './TicketModal'
 import * as XLSX from 'xlsx'
+
+// Datos de la empresa / facturación que se replican en cada empleado.
+const BILLING_FIELDS = [
+  'rif', 'nombreEmpresa', 'empresa', 'telefonoEmpresa',
+  'direccionFiscal', 'direccionOficina', 'contactoFacturaNombre',
+  'contactoFacturaEmail', 'responsableNombre', 'responsableTelefono',
+  'comoSeEntero'
+]
 
 export default function CompanyEmployees({ companyUid, companyName }) {
   const { lang, t } = useLang()
@@ -21,6 +29,8 @@ export default function CompanyEmployees({ companyUid, companyName }) {
   const [enrollMsg, setEnrollMsg] = useState('')
   const [uploading, setUploading] = useState(false)
   const [uploadMsg, setUploadMsg] = useState('')
+  const [syncing, setSyncing] = useState(false)
+  const [syncMsg, setSyncMsg] = useState('')
   const fileInputRef = useRef(null)
 
   useEffect(() => {
@@ -33,6 +43,86 @@ export default function CompanyEmployees({ companyUid, companyName }) {
     })
     return () => unsub()
   }, [companyUid])
+
+  // Sincroniza el perfil del empleado y su ficha en la plantilla con los
+  // Datos de la empresa / facturación del titular corporativo, para que el
+  // administrador pueda validarlos y verificar/emitir facturas.
+  const syncEmployeeUser = async (empData) => {
+    const empDni = String(empData?.dni || '').replace(/\D/g, '')
+    try {
+      const [usersSnap, compUserSnap, compNodeSnap] = await Promise.all([
+        get(ref(db, `${DB_ROOT}/users`)),
+        get(ref(db, `${DB_ROOT}/users/${companyUid}`)),
+        get(ref(db, `${DB_ROOT}/companies/${companyUid}`))
+      ])
+      const allUsers = usersSnap.val() || {}
+      const companyUser = compUserSnap.val() || {}
+      const companyNode = compNodeSnap.val() || {}
+
+      const empresa = empData?.empresa || companyName ||
+        companyUser.nombreEmpresa || companyUser.empresa || companyNode.nombreEmpresa || ''
+      const billing = {}
+      BILLING_FIELDS.forEach((key) => {
+        const value = empData?.[key] || companyUser[key] || companyNode[key] || ''
+        if (value) billing[key] = value
+      })
+      billing.empresa = empresa
+      billing.nombreEmpresa = empresa
+      billing.cargo = empData?.cargo || billing.cargo || ''
+      billing.sincronizadoFecha = Date.now()
+
+      const updates = {}
+      if (empData?.id) {
+        Object.entries(billing).forEach(([key, value]) => {
+          updates[`${DB_ROOT}/companies/${companyUid}/employees/${empData.id}/${key}`] = value
+        })
+      }
+
+      let targetUid = null
+      for (const [uid, u] of Object.entries(allUsers)) {
+        const d = String(u?.dni || u?.cedula || '').replace(/\D/g, '')
+        if (empDni && d === empDni) { targetUid = uid; break }
+      }
+      if (targetUid) {
+        const target = allUsers[targetUid] || {}
+        const base = `${DB_ROOT}/users/${targetUid}`
+        updates[`${base}/afiliado`] = true
+        updates[`${base}/tipoAfiliacion`] = 'corporativo'
+        updates[`${base}/planAfiliacion`] = 'corporativo'
+        updates[`${base}/empresa`] = empresa
+        updates[`${base}/nombreEmpresa`] = empresa
+        updates[`${base}/cargo`] = billing.cargo
+        updates[`${base}/onboardingCompleted`] = true
+        updates[`${base}/datosEmpresaSincronizados`] = true
+        if (!target.afiliadoDesde) updates[`${base}/afiliadoDesde`] = Date.now()
+        BILLING_FIELDS.forEach((key) => {
+          if (billing[key]) updates[`${base}/${key}`] = billing[key]
+        })
+      }
+      if (Object.keys(updates).length) await update(ref(db, '/'), updates)
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  const handleSyncAll = async () => {
+    if (!employees.length) return
+    if (!window.confirm(`¿Sincronizar los datos de empresa / facturación con los ${employees.length} empleados registrados?`)) return
+    setSyncing(true)
+    setSyncMsg('')
+    let ok = 0
+    try {
+      for (const emp of employees) {
+        if (await syncEmployeeUser(emp)) ok += 1
+      }
+      setSyncMsg(`✅ ${ok} de ${employees.length} empleados sincronizados con los datos de la empresa.`)
+    } catch {
+      setSyncMsg('❌ No se pudo completar la sincronización.')
+    } finally {
+      setSyncing(false)
+    }
+  }
 
   const enrollEmployeeInCourse = async (empData, actId) => {
     if (!actId) return
@@ -53,6 +143,7 @@ export default function CompanyEmployees({ companyUid, companyName }) {
       estado: 'confirmada',
       tipoAsistente: 'regular'
     })
+    await syncEmployeeUser(empData)
   }
 
   const handleAdd = async (e) => {
@@ -79,6 +170,8 @@ export default function CompanyEmployees({ companyUid, companyName }) {
       if (form.actividadId) {
         await enrollEmployeeInCourse(newEmpData, form.actividadId)
       }
+
+      await syncEmployeeUser({ ...newEmpData, id: newRef.key })
 
       setForm({ nombres: '', apellidos: '', dni: '', cargo: '', areaLaboral: '', email: '', actividadId: '' })
     } catch {
@@ -179,6 +272,8 @@ export default function CompanyEmployees({ companyUid, companyName }) {
             await enrollEmployeeInCourse(empObj, form.actividadId)
           }
 
+          await syncEmployeeUser({ ...empObj, id: newRef.key })
+
           count++
         }
       }
@@ -223,6 +318,9 @@ export default function CompanyEmployees({ companyUid, companyName }) {
         <button type="button" className="btn btn-outline btn-sm" onClick={downloadTemplate}>
           📥 Descargar Plantilla Excel
         </button>
+        <button type="button" className="btn btn-outline btn-sm" onClick={handleSyncAll} disabled={syncing || !employees.length}>
+          <FaCheck /> {syncing ? 'Sincronizando...' : 'Sincronizar datos de empresa'}
+        </button>
         <button type="button" className="btn btn-primary btn-sm" onClick={() => fileInputRef.current?.click()} disabled={uploading}>
           <FaFileExcel /> {uploading ? 'Cargando...' : 'Cargar Empleados desde Excel'}
         </button>
@@ -236,6 +334,7 @@ export default function CompanyEmployees({ companyUid, companyName }) {
       </div>
 
       {uploadMsg && <p className="form-success" style={{ marginBottom: '14px' }}>{uploadMsg}</p>}
+      {syncMsg && <p className="form-success" style={{ marginBottom: '14px' }}>{syncMsg}</p>}
 
       <form className="form form-pad" onSubmit={handleAdd} style={{ marginBottom: '20px' }}>
         <div className="field-row">

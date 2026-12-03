@@ -1,10 +1,11 @@
 import { Link, useParams, useNavigate } from 'react-router-dom'
-import { FaArrowLeft, FaCalendarDay, FaClock, FaUserGraduate, FaUsers, FaSackDollar, FaBullseye, FaListUl, FaChalkboardUser, FaUserCheck, FaLocationDot } from 'react-icons/fa6'
+import { FaArrowLeft, FaCalendarDay, FaClock, FaUserGraduate, FaUsers, FaSackDollar, FaBullseye, FaListUl, FaChalkboardUser, FaUserCheck, FaLocationDot, FaDownload, FaFilePdf } from 'react-icons/fa6'
 import { useLang } from '../i18n'
 import { useAuth } from '../auth/AuthContext'
 import { useActivity, useAffiliationConfig, useMyInscriptions, useInscripcionesCount } from '../data/useData'
 import { calcularPrecioInscripcion, tipoAsistenteEn } from '../data/pricing'
 import { formatDate } from '../components/ActivityCard'
+import AttachmentButtons from '../components/AttachmentButtons'
 import { localize } from '../utils/localized'
 import { CURRENCY } from '../config'
 
@@ -111,6 +112,12 @@ export default function ActivityDetail() {
                 {formatDate(item.fechaInicio, lang)}
               </li>
             )}
+            {Array.isArray(item.fechas) && item.fechas.length > 1 && (
+              <li>
+                <FaCalendarDay /> <strong>Fechas:</strong>{' '}
+                {item.fechas.map((f) => formatDate(f, lang)).join(' · ')}
+              </li>
+            )}
             {item.fechaFin && (
               <li>
                 <FaCalendarDay /> <strong>{t('detail.endDate')}:</strong>{' '}
@@ -190,6 +197,20 @@ export default function ActivityDetail() {
                   .map((l, i) => (
                     <li key={i}>{l}</li>
                   ))}
+              </ul>
+            </div>
+          )}
+
+          {Array.isArray(item.material) && item.material.length > 0 && (
+            <div className="detail-block">
+              <h4 className="detail-block-title"><FaFilePdf /> Material de apoyo</h4>
+              <ul className="detail-content-list">
+                {item.material.map((m, i) => (
+                  <li key={i}>
+                    <strong>{m.nombre || 'Material'}</strong>{' '}
+                    <AttachmentButtons value={m} label="Ver" fallbackName={m.nombre || 'material'} />
+                  </li>
+                ))}
               </ul>
             </div>
           )}

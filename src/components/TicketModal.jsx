@@ -62,6 +62,18 @@ export default function TicketModal({ user, insc, act, factura, onClose }) {
               <span>Participante:</span>
               <strong>{user?.nombres || ''} {user?.apellidos || ''} {user?.nombreEmpresa ? `(${user.nombreEmpresa})` : ''}</strong>
             </div>
+            {user?.codigoAfiliado && (
+              <div className="ticket-row">
+                <span>Código afiliado:</span>
+                <strong>{user.codigoAfiliado}</strong>
+              </div>
+            )}
+            {insc?.codigoAsistenciaOnline && (
+              <div className="ticket-row">
+                <span>Código asistencia online:</span>
+                <strong>{insc.codigoAsistenciaOnline}</strong>
+              </div>
+            )}
             <div className="ticket-row">
               <span>Correo:</span>
               <strong>{user?.email}</strong>
@@ -74,10 +86,12 @@ export default function TicketModal({ user, insc, act, factura, onClose }) {
               <span>Fecha de inscripción:</span>
               <strong>{formatDate(insc?.fecha, lang)}</strong>
             </div>
-            <div className="ticket-row">
-              <span>Monto pagado:</span>
-              <strong>${insc?.monto || factura?.monto || 0}</strong>
-            </div>
+            {isPaid && (
+              <div className="ticket-row">
+                <span>Monto pagado:</span>
+                <strong>${insc?.monto || factura?.monto || 0}</strong>
+              </div>
+            )}
           </div>
 
           <div className="ticket-qr-section">

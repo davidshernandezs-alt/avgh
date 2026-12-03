@@ -4,6 +4,8 @@ import { FaArrowRight, FaEnvelope, FaUser, FaPhone, FaCircleCheck, FaUserShield,
 import { useLang } from '../i18n'
 import { useAuth } from '../auth/AuthContext'
 import PasswordInput from '../components/PasswordInput'
+import IdDocumentInput from '../components/IdDocumentInput'
+import { normalizeDocument } from '../utils/idDocument'
 import Carousel from '../components/Carousel'
 import NewsFeed from '../components/NewsFeed'
 import { SITE_NAME } from '../config'
@@ -45,8 +47,11 @@ function AuthSection() {
     password: '',
     confirm: '',
     dni: '',
+    docType: 'V',
     rif: '',
+    rifType: 'J',
     cedula: '',
+    cedulaType: 'V',
     nombreEmpresa: '',
     telefonoCelular: '',
     telefonoEmpresa: '',
@@ -83,13 +88,16 @@ function AuthSection() {
     if (mode === 'login') {
       setBusy(true)
       try {
-        await login(form.dni, form.password)
+        const identifier = form.dni.includes('@')
+          ? form.dni.trim()
+          : normalizeDocument(form.dni, form.docType)
+        await login(identifier, form.password)
       } catch (err) {
         setError(
           codeOf(err) === 'auth-unavailable'
             ? t('home.authUnavailable')
             : !form.dni.includes('@')
-              ? 'No se encontró esa cédula o la clave no coincide. Si te registraron recientemente, usa tu cédula (sin puntos) como clave. Si ya la cambiaste, ingresa con tu correo.'
+              ? 'No se encontró esa cédula/RIF o la clave no coincide. Puedes usar tu cédula o RIF (sin puntos) como clave si te registraron recientemente; si ya la cambiaste, ingresa con tu correo.'
               : authMessage(err, t) || t('home.loginError')
         )
       } finally {
@@ -100,11 +108,19 @@ function AuthSection() {
         setError(t('home.errorPasswordMismatch'))
         return
       }
-      const body = { dni: form.dni, email: form.email, password: form.password, tipoPersona: form.tipoPersona }
+      const body = {
+        dni: normalizeDocument(form.dni, form.docType),
+        tipoDocumento: form.docType,
+        email: form.email,
+        password: form.password,
+        tipoPersona: form.tipoPersona
+      }
       if (form.tipoPersona === 'juridico') {
+        const rifNorm = normalizeDocument(form.rif, form.rifType)
         Object.assign(body, {
-          rif: form.rif,
-          cedula: form.cedula,
+          dni: rifNorm,
+          rif: rifNorm,
+          cedula: normalizeDocument(form.cedula, form.cedulaType),
           nombreEmpresa: form.nombreEmpresa,
           nombres: form.nombres,
           apellidos: form.apellidos,
@@ -162,9 +178,9 @@ function AuthSection() {
     }
     setBusy(true)
     try {
-      await login(form.dni, form.password)
+      await login(normalizeDocument(form.dni, form.docType), form.password)
     } catch (err) {
-      setError(authMessage(err, t) || 'No se encontró la cédula o no se pudo crear la clave.')
+      setError(authMessage(err, t) || 'No se encontró la cédula/RIF o no se pudo crear la clave.')
     } finally {
       setBusy(false)
     }
@@ -243,17 +259,17 @@ function AuthSection() {
           <h3 className="auth-title">{t('home.loginTitle')}</h3>
           <p className="auth-hint">{t('home.loginHint')}</p>
           <form onSubmit={handleSubmit} className="form">
-            <label className="field">
-              <FaUser className="field-icon" />
-              <input
-                type="text"
-                placeholder={t('home.emailPlaceholder')}
+            <div className="field">
+              <IdDocumentInput
                 value={form.dni}
-                onChange={set('dni')}
+                onChange={(v) => setForm((f) => ({ ...f, dni: v }))}
+                type={form.docType}
+                onTypeChange={(v) => setForm((f) => ({ ...f, docType: v }))}
+                placeholder={t('home.emailPlaceholder') + ' / V-12345678 / J-12345678-9'}
                 autoComplete="username"
                 required
               />
-            </label>
+            </div>
             <PasswordInput
               placeholder={t('home.password')}
               value={form.password}
@@ -284,16 +300,16 @@ function AuthSection() {
           <h3 className="auth-title">Crear Contraseña para Inscritos</h3>
           <p className="auth-hint">Si ya estás inscrito en un evento o curso, ingresa tu cédula y define tu clave para acceder a tu perfil y ver tu carnet QR.</p>
           <form onSubmit={handleSetupPass} className="form">
-            <label className="field">
-              <FaUser className="field-icon" />
-              <input
-                type="text"
-                placeholder={t('profile.dni')}
+            <div className="field">
+              <IdDocumentInput
                 value={form.dni}
-                onChange={set('dni')}
+                onChange={(v) => setForm((f) => ({ ...f, dni: v }))}
+                type={form.docType}
+                onTypeChange={(v) => setForm((f) => ({ ...f, docType: v }))}
+                placeholder={t('profile.dni')}
                 required
               />
-            </label>
+            </div>
             <PasswordInput
               placeholder="Nueva Contraseña"
               value={form.password}
@@ -382,10 +398,16 @@ function AuthSection() {
                 </label>
               </div>
               <div className="field-row">
-                <label className="field">
-                  <FaUser className="field-icon" />
-                  <input placeholder={t('home.cedula')} value={form.dni} onChange={set('dni')} required />
-                </label>
+                <div className="field">
+                  <IdDocumentInput
+                    value={form.dni}
+                    onChange={(v) => setForm((f) => ({ ...f, dni: v }))}
+                    type={form.docType}
+                    onTypeChange={(v) => setForm((f) => ({ ...f, docType: v }))}
+                    placeholder={t('home.cedula')}
+                    required
+                  />
+                </div>
                 <label className="field">
                   <FaPhone className="field-icon" />
                   <input type="tel" placeholder={t('home.phone')} value={form.telefono} onChange={set('telefono')} />
@@ -396,12 +418,25 @@ function AuthSection() {
             <>
               <p className="auth-section-label">{t('home.companyData')}</p>
               <div className="field-row">
-                <label className="field">
-                  <input placeholder={t('home.rif')} value={form.rif} onChange={set('rif')} required />
-                </label>
-                <label className="field">
-                  <input placeholder={t('home.cedula')} value={form.cedula} onChange={set('cedula')} />
-                </label>
+                <div className="field">
+                  <IdDocumentInput
+                    value={form.rif}
+                    onChange={(v) => setForm((f) => ({ ...f, rif: v }))}
+                    type={form.rifType}
+                    onTypeChange={(v) => setForm((f) => ({ ...f, rifType: v }))}
+                    placeholder={t('home.rif')}
+                    required
+                  />
+                </div>
+                <div className="field">
+                  <IdDocumentInput
+                    value={form.cedula}
+                    onChange={(v) => setForm((f) => ({ ...f, cedula: v }))}
+                    type={form.cedulaType}
+                    onTypeChange={(v) => setForm((f) => ({ ...f, cedulaType: v }))}
+                    placeholder={t('home.cedula')}
+                  />
+                </div>
               </div>
               <label className="field">
                 <input placeholder={t('home.nombreEmpresa')} value={form.nombreEmpresa} onChange={set('nombreEmpresa')} required />

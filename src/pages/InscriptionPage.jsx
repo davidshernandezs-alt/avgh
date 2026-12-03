@@ -7,6 +7,7 @@ import { useLang } from '../i18n'
 import { useAuth } from '../auth/AuthContext'
 import { useActivity, createInscriptionWithCapacity, useBankConfig, uploadComprobante, useMyInscriptions, useAffiliationConfig, useInscripcionesCount } from '../data/useData'
 import { calcularPrecioInscripcion } from '../data/pricing'
+import { getIvaPorcentaje } from '../data/affiliationDefaults'
 import { fileToStorable } from '../utils/files'
 import Toggle from '../components/Toggle'
 import { CURRENCY } from '../config'
@@ -195,7 +196,13 @@ export default function InscriptionPage() {
     montoFinal: totalMonto,
     planAfiliacion
   } = pricing
-  const isFree = precioBase <= 0 || totalMonto <= 0
+  const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100
+  const ivaPorcentaje = getIvaPorcentaje(affConfig)
+  const ivaUnitario = round2((montoUnitario * ivaPorcentaje) / 100)
+  const montoUnitarioConIva = round2(montoUnitario + ivaUnitario)
+  const ivaMonto = round2((totalMonto * ivaPorcentaje) / 100)
+  const totalConIva = round2(totalMonto + ivaMonto)
+  const isFree = precioBase <= 0 || totalConIva <= 0
   const precioNum = precioBase
 
   // Flujo de inscripción en pasos: Datos -> (Factura) -> Pago.
@@ -204,19 +211,33 @@ export default function InscriptionPage() {
   const isLastStep = step >= stepKeys.length - 1
   const stepLabel = (k) => (k === 'datos' ? 'Datos' : k === 'facturacion' ? 'Facturación' : 'Pago y comprobante')
 
+  const companyRequired = [
+    ['nombreEmpresa', 'Nombre de la Empresa'],
+    ['rif', 'N° RIF'],
+    ['telefonoEmpresa', 'Teléfonos de la empresa'],
+    ['cargo', 'Cargo desempeñado'],
+    ['direccionFiscal', 'Dirección Fiscal'],
+    ['direccionOficina', 'Dirección Oficina (envío de factura)'],
+    ['contactoFacturaNombre', 'Persona contacto recepción factura'],
+    ['contactoFacturaEmail', 'Correo (contacto factura)'],
+    ['responsableNombre', 'Persona responsable de la inscripción'],
+    ['responsableTelefono', 'Teléfono del responsable']
+  ]
+  const missingCompanyData = () =>
+    isCompany && facturaJuridica
+      ? companyRequired.filter(([key]) => !String(form[key] || '').trim()).map(([, label]) => label)
+      : []
+
   const goNext = () => {
     if (currentStep === 'datos') {
       if (!form.nombres?.trim() || !form.apellidos?.trim() || !form.dni || !form.email) {
         setError('Completa los datos obligatorios del participante.')
         return
       }
-      if (isCompany && facturaJuridica && (!form.nombreEmpresa || !form.rif)) {
-        setError('Completa los datos de la empresa (nombre y RIF).')
-        return
-      }
     }
-    if (currentStep === 'facturacion' && isCompany && facturaJuridica && (!form.nombreEmpresa || !form.rif)) {
-      setError('Completa los datos de la empresa (nombre y RIF).')
+    const missing = missingCompanyData()
+    if (missing.length) {
+      setError(`Completa los Datos de la empresa / facturación: ${missing.join(', ')}.`)
       return
     }
     setStep((s) => Math.min(s + 1, stepKeys.length - 1))
@@ -234,6 +255,11 @@ export default function InscriptionPage() {
     setError('')
     if (!terms) {
       setError(t('insc.terms'))
+      return
+    }
+    const missing = missingCompanyData()
+    if (missing.length) {
+      setError(`Completa los Datos de la empresa / facturación: ${missing.join(', ')}.`)
       return
     }
     setBusy(true)
@@ -281,7 +307,7 @@ export default function InscriptionPage() {
               facturacion: datosFacturacion,
               metodoPago: isFree ? 'gratis' : metodoPago,
               estado: 'pendiente',
-              monto: isFree ? 0 : montoUnitario,
+              monto: isFree ? 0 : montoUnitarioConIva,
               tipoAsistente: 'regular',
               afiliado: pricing.afiliado,
               planAfiliacion,
@@ -289,7 +315,9 @@ export default function InscriptionPage() {
                 precioBase,
                 descuentoPorcentaje,
                 descuentoMonto: descuentoUnitario,
-                montoUnitario: isFree ? 0 : montoUnitario,
+                montoUnitario: isFree ? 0 : montoUnitarioConIva,
+                ivaPorcentaje,
+                ivaMonto: isFree ? 0 : ivaUnitario,
                 afiliado: pricing.afiliado,
                 planAfiliacion,
                 tipoAsistente: 'regular',
@@ -301,6 +329,24 @@ export default function InscriptionPage() {
             await set(ref(db, `${DB_ROOT}/companies/${user.uid}/employees/${empId}/actividadId`), item.id)
           }
         }
+        // Guardar los Datos de la empresa / facturación en el perfil corporativo
+        // para que se sincronicen con todos los empleados registrados.
+        try {
+          await updateProfileData({
+            rif: form.rif,
+            nombreEmpresa: form.nombreEmpresa,
+            empresa: form.nombreEmpresa,
+            telefonoEmpresa: form.telefonoEmpresa,
+            cargo: form.cargo,
+            direccionFiscal: form.direccionFiscal,
+            direccionOficina: form.direccionOficina,
+            contactoFacturaNombre: form.contactoFacturaNombre,
+            contactoFacturaEmail: form.contactoFacturaEmail,
+            responsableNombre: form.responsableNombre,
+            responsableTelefono: form.responsableTelefono,
+            comoSeEntero: datosFacturacion.comoSeEntero
+          })
+        } catch { /* no bloqueamos la inscripción si falla la actualización del perfil */ }
         setDone(lastResult || { numeroFactura: `FAC-COMP-${Date.now().toString().slice(-5)}` })
       } else {
         // Verificar si el usuario titular ya está inscrito en esta actividad
@@ -323,7 +369,7 @@ export default function InscriptionPage() {
           },
           facturacion: datosFacturacion,
           metodoPago: isFree ? 'gratis' : metodoPago,
-          monto: isFree ? 0 : montoUnitario,
+          monto: isFree ? 0 : montoUnitarioConIva,
           tipoAsistente,
           afiliado: pricing.afiliado,
           planAfiliacion,
@@ -331,7 +377,9 @@ export default function InscriptionPage() {
             precioBase,
             descuentoPorcentaje,
             descuentoMonto: descuentoUnitario,
-            montoUnitario: isFree ? 0 : montoUnitario,
+            montoUnitario: isFree ? 0 : montoUnitarioConIva,
+            ivaPorcentaje,
+            ivaMonto: isFree ? 0 : ivaUnitario,
             afiliado: pricing.afiliado,
             planAfiliacion,
             tipoAsistente,
@@ -517,39 +565,39 @@ export default function InscriptionPage() {
               <div className="field-row">
                 <label className="field-label">
                   <span>Teléfonos de la empresa</span>
-                  <input className="input" value={form.telefonoEmpresa} onChange={setField('telefonoEmpresa')} />
+                  <input className="input" value={form.telefonoEmpresa} onChange={setField('telefonoEmpresa')} required />
                 </label>
                 <label className="field-label">
                   <span>Cargo desempeñado</span>
-                  <input className="input" value={form.cargo} onChange={setField('cargo')} />
+                  <input className="input" value={form.cargo} onChange={setField('cargo')} required />
                 </label>
               </div>
               <label className="field-label">
                 <span>Dirección Fiscal</span>
-                <input className="input" value={form.direccionFiscal} onChange={setField('direccionFiscal')} />
+                <input className="input" value={form.direccionFiscal} onChange={setField('direccionFiscal')} required />
               </label>
               <label className="field-label">
                 <span>Dirección Oficina (envío de factura)</span>
-                <input className="input" value={form.direccionOficina} onChange={setField('direccionOficina')} />
+                <input className="input" value={form.direccionOficina} onChange={setField('direccionOficina')} required />
               </label>
               <div className="field-row">
                 <label className="field-label">
                   <span>Persona contacto recepción factura</span>
-                  <input className="input" value={form.contactoFacturaNombre} onChange={setField('contactoFacturaNombre')} />
+                  <input className="input" value={form.contactoFacturaNombre} onChange={setField('contactoFacturaNombre')} required />
                 </label>
                 <label className="field-label">
                   <span>Correo (contacto factura)</span>
-                  <input type="email" className="input" value={form.contactoFacturaEmail} onChange={setField('contactoFacturaEmail')} />
+                  <input type="email" className="input" value={form.contactoFacturaEmail} onChange={setField('contactoFacturaEmail')} required />
                 </label>
               </div>
               <div className="field-row">
                 <label className="field-label">
                   <span>Persona responsable de la inscripción</span>
-                  <input className="input" value={form.responsableNombre} onChange={setField('responsableNombre')} />
+                  <input className="input" value={form.responsableNombre} onChange={setField('responsableNombre')} required />
                 </label>
                 <label className="field-label">
                   <span>Tel. f. responsable</span>
-                  <input className="input" value={form.responsableTelefono} onChange={setField('responsableTelefono')} />
+                  <input className="input" value={form.responsableTelefono} onChange={setField('responsableTelefono')} required />
                 </label>
               </div>
             </div>
@@ -579,8 +627,14 @@ export default function InscriptionPage() {
         {isLastStep && (
         <div className="price-bar">
           <span>{t('insc.total')} {countParticipants > 1 ? `(${countParticipants} participantes)` : ''}</span>
-          <strong>{!isFree ? `${CURRENCY}${totalMonto}` : t('detail.free')}</strong>
+          <strong>{!isFree ? `${CURRENCY}${totalConIva}` : t('detail.free')}</strong>
         </div>
+        )}
+
+        {!isFree && ivaPorcentaje > 0 && (
+          <div className="discount-note">
+            Subtotal: {CURRENCY}{totalMonto} · IVA {ivaPorcentaje}%: {CURRENCY}{ivaMonto} · Total: {CURRENCY}{totalConIva}
+          </div>
         )}
 
         {descuentoPorcentaje > 0 && !isFree && (

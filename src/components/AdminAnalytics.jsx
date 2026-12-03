@@ -189,6 +189,7 @@ export default function AdminAnalytics({
       pagadas,
       presentes,
       confirmadas,
+      espera: filtered.filter((i) => i.listaEspera === true).length,
       ingresos,
       tasaPago: pct(pagadas, filtered.length),
       tasaAsistencia: pct(presentes, confirmadas),
@@ -200,6 +201,10 @@ export default function AdminAnalytics({
       resumen
     }
   }, [inscripciones, facturas, users, actividades, selectedActId, periodMonths, lang])
+
+  const scopeName = selectedActId
+    ? (localize(actividades.find((a) => a.id === selectedActId)?.titulo, lang) || 'Evento seleccionado')
+    : 'Todas las actividades'
 
   return (
     <section className="panel dash-analytics">
@@ -237,10 +242,12 @@ export default function AdminAnalytics({
       <div className="dash-charts-grid">
         <div className="dash-chart-card">
           <h4>Tendencia de inscripciones</h4>
+          <p className="dash-chart-scope">{scopeName}</p>
           <Bars items={data.meses} color="#2563eb" />
         </div>
         <div className="dash-chart-card">
           <h4>Estado de los pagos</h4>
+          <p className="dash-chart-scope">{scopeName}</p>
           <DonutLegend parts={[
             { label: 'Pagadas', value: data.cats.pagada, color: '#16a34a' },
             { label: 'Gratis / exonerados', value: data.cats.gratis, color: '#6b7280' },
@@ -250,18 +257,30 @@ export default function AdminAnalytics({
         </div>
         <div className="dash-chart-card">
           <h4>Métodos de pago</h4>
+          <p className="dash-chart-scope">{scopeName}</p>
           <Bars items={data.metodos} color="#7c3aed" />
         </div>
         <div className="dash-chart-card">
           <h4>Afiliados por plan</h4>
+          <p className="dash-chart-scope">General (no depende del evento)</p>
           <DonutLegend parts={[
             { label: 'Individual', value: data.planes.individual, color: '#2563eb' },
             { label: 'Corporativo', value: data.planes.corporativo, color: '#f59e0b' }
           ]} />
         </div>
         <div className="dash-chart-card dash-chart-wide">
-          <h4>Inscripciones por actividad (top 5)</h4>
-          <Bars items={data.topActividades} color="#0d9488" />
+          <h4>{selectedActId ? 'Detalle del evento seleccionado' : 'Inscripciones por actividad (top 5)'}</h4>
+          <p className="dash-chart-scope">{scopeName}</p>
+          {selectedActId ? (
+            <Bars items={[
+              { label: 'Inscritos', value: data.total, color: '#0d9488' },
+              { label: 'Pagados', value: data.pagadas, color: '#16a34a' },
+              { label: 'Presentes', value: data.presentes, color: '#2563eb' },
+              { label: 'Lista de espera', value: data.espera, color: '#f59e0b' }
+            ]} />
+          ) : (
+            <Bars items={data.topActividades} color="#0d9488" />
+          )}
         </div>
       </div>
 

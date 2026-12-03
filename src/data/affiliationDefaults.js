@@ -2,6 +2,7 @@
 // El administrador puede sobrescribirlos desde el panel (config/afiliaciones).
 
 export const AFFILIATION_DEFAULTS = {
+  ivaPorcentaje: 16,
   introTitulo: 'Forma parte de la comunidad de Gestión Humana más importante de Venezuela',
   introTexto:
     'Los asociados pueden ser individuales o corporativos. Son asociados todas aquellas personas naturales o jurídicas cuya solicitud de afiliación haya sido aprobada por la Junta Directiva Nacional.',
@@ -10,10 +11,12 @@ export const AFFILIATION_DEFAULTS = {
     subtitulo: 'Persona natural',
     descripcion:
       'Para profesionales que desean fortalecer su carrera y acceder a contenido especializado.',
-    precio: '$30,00 + IVA',
-    precioMonto: 30,
+    precio: '$108,00 + IVA',
+    precioMonto: 108,
+    precioAnual: '$108,00 + IVA',
+    precioAnualMonto: 108,
     descuentoEventos: 10,
-    precioEtiqueta: 'Inversión trimestral',
+    precioEtiqueta: 'Inversión anual',
     precioNota: 'Al cambio oficial del día',
     beneficios: [
       'Acceso mediante clave a la zona VIP del portal www.avgh.org.ve, con ponencias e investigaciones exclusivas.',
@@ -38,8 +41,10 @@ export const AFFILIATION_DEFAULTS = {
     subtitulo: 'Empresas y personas jurídicas',
     descripcion:
       'Para organizaciones que apuestan por el desarrollo de su talento humano y su visibilidad.',
-    precio: 'Cotización a medida',
-    precioMonto: 0,
+    precio: '$360,00 + IVA',
+    precioMonto: 360,
+    precioAnual: '$360,00 + IVA',
+    precioAnualMonto: 360,
     descuentoEventos: 25,
     precioEtiqueta: 'Inversión anual',
     precioNota: 'Según el tamaño de la empresa',
@@ -74,6 +79,12 @@ export function toLines(value, fallback = []) {
     return value.split(/\r?\n/).map((item) => item.trim()).filter(Boolean)
   }
   return fallback
+}
+
+// Porcentaje de IVA configurable por el administrador (16% por defecto).
+export function getIvaPorcentaje(config) {
+  const v = Number(config?.ivaPorcentaje)
+  return Number.isFinite(v) && v >= 0 && v <= 100 ? v : 16
 }
 
 // Combina la configuración del administrador con los valores por defecto.

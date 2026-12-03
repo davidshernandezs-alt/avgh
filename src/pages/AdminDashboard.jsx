@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from 'react'
+import { useState, useMemo, useEffect, useRef } from 'react'
 import {
   FaChartPie,
   FaUsers,
@@ -13,14 +13,15 @@ import {
   FaXmark,
   FaAward
 } from 'react-icons/fa6'
-import { ref, update, set, push } from 'firebase/database'
+import { ref, update, set, push, get } from 'firebase/database'
 import { db, DB_ROOT } from '../firebase'
 import { useLang } from '../i18n'
-import { useActivities, useAllUsers, useAllInscripciones, useAllFacturas, createInscription, useSurveyResponses } from '../data/useData'
+import { useActivities, useAllUsers, useAllInscripciones, useAllFacturas, createInscription, useSurveyResponses, saveUserCertificate } from '../data/useData'
 import { SURVEY_QUESTIONS } from '../data/survey'
 import { localize } from '../utils/localized'
+import { formatDate } from '../components/ActivityCard'
 import { CURRENCY } from '../config'
-import CertificateModal from '../components/CertificateModal'
+import CertificateModal, { LinesEditor } from '../components/CertificateModal'
 import AdminAnalytics from '../components/AdminAnalytics'
 
 export default function AdminDashboard() {
@@ -59,6 +60,7 @@ export default function AdminDashboard() {
   const [asistenciaSort, setAsistenciaSort] = useState('nombre-asc')
   const [asistenciaTipo, setAsistenciaTipo] = useState('all')
   const [asistenciaSearch, setAsistenciaSearch] = useState('')
+  const [asistenciaDia, setAsistenciaDia] = useState('')
   const togglePanel = (name) => setOpenPanel((p) => (p === name ? '' : name))
   const [manualForm, setManualForm] = useState({
     nombres: '',
@@ -79,7 +81,14 @@ export default function AdminDashboard() {
     tipoPersona: 'natural',
     tipoAfiliacion: 'individual',
     nombreEmpresa: '',
-    rif: ''
+    rif: '',
+    telefonoEmpresa: '',
+    direccionFiscal: '',
+    direccionOficina: '',
+    contactoFacturaNombre: '',
+    contactoFacturaEmail: '',
+    responsableNombre: '',
+    responsableTelefono: ''
   })
   const [msg, setMsg] = useState('')
   const [affMsg, setAffMsg] = useState('')
@@ -87,6 +96,21 @@ export default function AdminDashboard() {
   const [affBusy, setAffBusy] = useState(false)
   const [certActId, setCertActId] = useState(actividades[0]?.id || '')
   const [certRow, setCertRow] = useState(null)
+  const [certSort, setCertSort] = useState('nombre-asc')
+  const [certTemplate, setCertTemplate] = useState({
+    titulo: '', contenido: '', objetivo: '', facilitador: '', duracion: '', modalidad: '', fecha: ''
+  })
+  const [templateMsg, setTemplateMsg] = useState('')
+  const [bulkBusy, setBulkBusy] = useState(false)
+  const [bulkMsg, setBulkMsg] = useState('')
+
+  useEffect(() => {
+    let active = true
+    get(ref(db, `${DB_ROOT}/config/certificadoPlantilla`))
+      .then((snap) => { if (active && snap.val()) setCertTemplate((p) => ({ ...p, ...snap.val() })) })
+      .catch(() => {})
+    return () => { active = false }
+  }, [])
 
   const effectiveActId = selectedActId
   const certActIdEff = certActId || effectiveActId || actividades[0]?.id || ''
@@ -94,6 +118,128 @@ export default function AdminDashboard() {
     () => inscripciones.filter((i) => i.actividadId === certActIdEff),
     [inscripciones, certActIdEff]
   )
+  const certSorted = useMemo(() => {
+    const nameOf = (r) => `${r.user?.nombres || ''} ${r.user?.apellidos || ''}`.trim() || r.user?.email || ''
+    return [...certAttendees].sort((a, b) =>
+      certSort === 'nombre-desc'
+        ? nameOf(b).localeCompare(nameOf(a), 'es')
+        : nameOf(a).localeCompare(nameOf(b), 'es')
+    )
+  }, [certAttendees, certSort])
+
+  const loadTemplateFromActivity = () => {
+    const act = actividades.find((a) => a.id === certActIdEff)
+    if (!act) return
+    const fecha = act.fecha ? new Date(act.fecha).toISOString().slice(0, 10) : ''
+    setCertTemplate({
+      titulo: localize(act.titulo, lang) || '',
+      contenido: typeof act.contenido === 'string' ? act.contenido : String(act?.contenido?.es || act?.contenido?.en || ''),
+      objetivo: typeof act.objetivoGeneral === 'object'
+        ? (act.objetivoGeneral?.es || act.objetivoGeneral?.en || '')
+        : (act?.objetivoGeneral || ''),
+      facilitador: Array.isArray(act.facilitadores) ? act.facilitadores.join('\n') : String(act?.facilitadores || act?.instructor || ''),
+      duracion: act.duracion || '',
+      modalidad: typeof act.modalidad === 'object' ? (act.modalidad.es || act.modalidad.en || '') : (act.modalidad || ''),
+      fecha
+    })
+    setTemplateMsg('Datos del evento cargados. Puedes editarlos antes de guardar.')
+  }
+
+  const saveTemplate = async () => {
+    try {
+      await set(ref(db, `${DB_ROOT}/config/certificadoPlantilla`), certTemplate)
+      setTemplateMsg('✅ Plantilla guardada. Se aplicará a todos los certificados.')
+    } catch {
+      setTemplateMsg('❌ No se pudo guardar la plantilla.')
+    }
+  }
+
+  const setTemplateField = (key, value) => {
+    setCertTemplate((p) => ({ ...p, [key]: value }))
+    setTemplateMsg('')
+  }
+
+  const prevCertActRef = useRef(certActIdEff)
+  useEffect(() => {
+    if (prevCertActRef.current === certActIdEff) return
+    prevCertActRef.current = certActIdEff
+    loadTemplateFromActivity()
+  }, [certActIdEff])
+
+  const applyTemplateToIssued = async () => {
+    if (!certActIdEff) return
+    if (!window.confirm('¿Aplicar la plantilla actual a todos los certificados ya emitidos de este evento?')) return
+    setBulkBusy(true)
+    setBulkMsg('')
+    try {
+      const snap = await get(ref(db, `${DB_ROOT}/certificados`))
+      const all = snap.val() || {}
+      const updates = {}
+      Object.entries(all).forEach(([uid, acts]) => {
+        Object.entries(acts || {}).forEach(([actId, data]) => {
+          if (actId !== certActIdEff) return
+          updates[`${DB_ROOT}/certificados/${uid}/${actId}`] = {
+            ...(data || {}),
+            ...certTemplate,
+            nombre: data?.nombre || '',
+            cedula: data?.cedula || '',
+            uid,
+            actividadId: actId,
+            estado: 'emitido'
+          }
+        })
+      })
+      const n = Object.keys(updates).length
+      if (n) await update(ref(db, '/'), updates)
+      setBulkMsg(n ? `✅ Plantilla aplicada a ${n} certificado(s) emitidos.` : 'No hay certificados emitidos para este evento.')
+    } catch (err) {
+      console.error(err)
+      setBulkMsg('❌ No se pudo aplicar la plantilla.')
+    } finally {
+      setBulkBusy(false)
+    }
+  }
+
+  const emitAllCertificates = async () => {
+    const elegibles = certSorted.filter((r) => r.presente === true && certCanIssue(r.tipoAsistente))
+    if (!elegibles.length) {
+      setBulkMsg('No hay asistentes presentes y elegibles para emitir certificados.')
+      return
+    }
+    if (!window.confirm(`¿Emitir ${elegibles.length} certificado(s) con la plantilla actual?`)) return
+    setBulkBusy(true)
+    setBulkMsg('')
+    try {
+      for (const r of elegibles) {
+        const u = r.user || {}
+        const nombre = u.tipoPersona === 'juridico'
+          ? (u.nombreEmpresa || '')
+          : `${u.nombres || ''} ${u.apellidos || ''}`.trim()
+        const cedula = u.tipoPersona === 'juridico'
+          ? (u.rif || u.cedula || u.dni || '')
+          : (u.cedula || u.dni || u.rif || '')
+        await saveUserCertificate({
+          uid: r.uid,
+          actividadId: r.actividadId,
+          data: {
+            ...certTemplate,
+            nombre,
+            cedula,
+            uid: r.uid,
+            actividadId: r.actividadId,
+            estado: 'emitido',
+            creadoEn: Date.now()
+          }
+        })
+      }
+      setBulkMsg(`✅ ${elegibles.length} certificado(s) emitidos con la plantilla.`)
+    } catch (err) {
+      console.error(err)
+      setBulkMsg('❌ No se pudieron emitir todos los certificados.')
+    } finally {
+      setBulkBusy(false)
+    }
+  }
 
   const certBadge = (tipo) => {
     if (tipo === 'afiliado') return <span className="badge" style={{ background: '#16a34a', color: '#fff' }}>🟢 Afiliado</span>
@@ -101,6 +247,7 @@ export default function AdminDashboard() {
     if (tipo === 'invitado') return <span className="badge" style={{ background: '#3b82f6', color: '#fff' }}>🔵 Invitado especial</span>
     if (tipo === 'junta') return <span className="badge" style={{ background: '#7c3aed', color: '#fff' }}>🟣 Junta Directiva</span>
     if (tipo === 'facilitador') return <span className="badge" style={{ background: '#f59e0b', color: '#fff' }}>🟠 Facilitador</span>
+    if (tipo === 'patrocinio') return <span className="badge" style={{ background: '#0d9488', color: '#fff' }}>🤝 Patrocinio</span>
     return <span className="badge badge-Confirmada">Regular</span>
   }
 
@@ -153,6 +300,12 @@ export default function AdminDashboard() {
   }, [courseInscripciones, asistenciaSort, asistenciaTipo, asistenciaSearch])
 
   const selectedAct = actividades.find((a) => a.id === effectiveActId)
+  const diasEvento = useMemo(() => {
+    if (Array.isArray(selectedAct?.fechas) && selectedAct.fechas.length > 0) return selectedAct.fechas
+    if (selectedAct?.fechaInicio) return [new Date(selectedAct.fechaInicio).toISOString().slice(0, 10)]
+    return []
+  }, [selectedAct])
+  const diaAsistencia = asistenciaDia || diasEvento[0] || ''
   const cupoNum = Number(selectedAct?.cupo)
   const maxSeats = cupoNum > 0 ? Math.max(cupoNum, courseInscripciones.length) : Math.max(100, courseInscripciones.length)
 
@@ -237,6 +390,25 @@ export default function AdminDashboard() {
       setAffMsg(t('home.requiredField'))
       return
     }
+    // Los Datos de la empresa / facturación son obligatorios para afiliados jurídicos
+    if (affiliateForm.tipoPersona === 'juridico') {
+      const requiredCompany = [
+        ['nombreEmpresa', 'Nombre de la Empresa'],
+        ['rif', 'RIF'],
+        ['telefonoEmpresa', 'Teléfono de la empresa'],
+        ['direccionFiscal', 'Dirección fiscal'],
+        ['direccionOficina', 'Dirección de oficina para envío de factura'],
+        ['contactoFacturaNombre', 'Contacto para recepción de factura'],
+        ['contactoFacturaEmail', 'Correo del contacto de factura'],
+        ['responsableNombre', 'Responsable de la inscripción'],
+        ['responsableTelefono', 'Teléfono del responsable']
+      ]
+      const faltan = requiredCompany.filter(([key]) => !String(affiliateForm[key] || '').trim()).map(([, label]) => label)
+      if (faltan.length) {
+        setAffMsg(`⚠️ Completa los Datos de la empresa / facturación: ${faltan.join(', ')}.`)
+        return
+      }
+    }
     setAffBusy(true)
     setAffMsg('')
     try {
@@ -251,7 +423,15 @@ export default function AdminDashboard() {
         tipoAfiliacion: affiliateForm.tipoAfiliacion,
         planAfiliacion: affiliateForm.tipoAfiliacion,
         nombreEmpresa: affiliateForm.nombreEmpresa || '',
+        empresa: affiliateForm.nombreEmpresa || '',
         rif: affiliateForm.rif || '',
+        telefonoEmpresa: affiliateForm.telefonoEmpresa || '',
+        direccionFiscal: affiliateForm.direccionFiscal || '',
+        direccionOficina: affiliateForm.direccionOficina || '',
+        contactoFacturaNombre: affiliateForm.contactoFacturaNombre || '',
+        contactoFacturaEmail: affiliateForm.contactoFacturaEmail || '',
+        responsableNombre: affiliateForm.responsableNombre || '',
+        responsableTelefono: affiliateForm.responsableTelefono || '',
         afiliado: true,
         afiliadoDesde: Date.now(),
         onboardingCompleted: true,
@@ -269,7 +449,14 @@ export default function AdminDashboard() {
         tipoPersona: 'natural',
         tipoAfiliacion: 'individual',
         nombreEmpresa: '',
-        rif: ''
+        rif: '',
+        telefonoEmpresa: '',
+        direccionFiscal: '',
+        direccionOficina: '',
+        contactoFacturaNombre: '',
+        contactoFacturaEmail: '',
+        responsableNombre: '',
+        responsableTelefono: ''
       })
     } catch {
       setAffMsg(t('admin.errorSave'))
@@ -281,10 +468,15 @@ export default function AdminDashboard() {
   const toggleAttendance = async (insc) => {
     if (!insc) return
     try {
-      const newPresente = !insc.presente
+      const dias = { ...(insc.asistenciaDias || {}) }
+      const nuevo = !dias[diaAsistencia]
+      if (diaAsistencia) dias[diaAsistencia] = nuevo
+      const cualquierDia = Object.values(dias).some(Boolean)
       window.__avghAttendanceUpdateUntil = Date.now() + 2500
       await update(ref(db, `${DB_ROOT}/inscripciones/${insc.uid}/${insc.actividadId}`), {
-        presente: newPresente
+        ...(diaAsistencia ? { [`asistenciaDias/${diaAsistencia}`]: nuevo } : {}),
+        presente: cualquierDia,
+        fechaAsistencia: nuevo ? Date.now() : (insc.fechaAsistencia || null)
       })
     } catch {
       /* ignore */
@@ -437,7 +629,21 @@ export default function AdminDashboard() {
                 <option value="invitado">Invitados</option>
                 <option value="junta">Junta Directiva</option>
                 <option value="exonerado">Exonerados</option>
+                <option value="patrocinio">Patrocinio</option>
               </select>
+              {diasEvento.length > 0 && (
+                <select
+                  className="input"
+                  style={{ maxWidth: '190px' }}
+                  value={diaAsistencia}
+                  onChange={(e) => setAsistenciaDia(e.target.value)}
+                  aria-label="Día de la asistencia"
+                >
+                  {diasEvento.map((dia) => (
+                    <option key={dia} value={dia}>{formatDate(dia, lang)}</option>
+                  ))}
+                </select>
+              )}
             </div>
             <p className="auth-hint" style={{ marginBottom: '8px' }}>
               Mostrando {attendanceList.length} de {courseInscripciones.length} inscritos
@@ -455,6 +661,11 @@ export default function AdminDashboard() {
                         <span className="list-sub">
                           Cédula: {ins.user?.dni || '—'} · Tipo: {ins.tipoAsistente || 'regular'} · Pago: {ins.estado}
                         </span>
+                        {diasEvento.length > 1 && (
+                          <span className="list-sub">
+                            Días: {diasEvento.map((d) => `${formatDate(d, lang)} ${ins.asistenciaDias?.[d] ? '✅' : '⬜'}`).join(' · ')}
+                          </span>
+                        )}
                       </div>
                       <div className="profile-insc-actions">
                         {ins.listaEspera === true && (
@@ -588,6 +799,7 @@ export default function AdminDashboard() {
               <option value="junta">Junta Directiva</option>
               <option value="facilitador">Facilitador</option>
               <option value="exonerado">Exonerado / Apartado (Naranja)</option>
+              <option value="patrocinio">Patrocinio</option>
             </select>
           </label>
 
@@ -670,26 +882,98 @@ export default function AdminDashboard() {
           </div>
 
           {affiliateForm.tipoPersona === 'juridico' && (
-            <div className="field-row">
+            <>
+              <div className="field-row">
+                <label className="field-label">
+                  <span>Nombre de la Empresa</span>
+                  <input
+                    className="input"
+                    value={affiliateForm.nombreEmpresa}
+                    onChange={(e) => setAffiliateForm({ ...affiliateForm, nombreEmpresa: e.target.value })}
+                    required
+                  />
+                </label>
+                <label className="field-label">
+                  <span>RIF</span>
+                  <input
+                    className="input"
+                    value={affiliateForm.rif}
+                    onChange={(e) => setAffiliateForm({ ...affiliateForm, rif: e.target.value })}
+                    required
+                  />
+                </label>
+              </div>
+              <div className="field-row">
+                <label className="field-label">
+                  <span>Teléfono de la empresa</span>
+                  <input
+                    className="input"
+                    value={affiliateForm.telefonoEmpresa}
+                    onChange={(e) => setAffiliateForm({ ...affiliateForm, telefonoEmpresa: e.target.value })}
+                    required
+                  />
+                </label>
+                <label className="field-label">
+                  <span>Dirección fiscal</span>
+                  <input
+                    className="input"
+                    value={affiliateForm.direccionFiscal}
+                    onChange={(e) => setAffiliateForm({ ...affiliateForm, direccionFiscal: e.target.value })}
+                    required
+                  />
+                </label>
+              </div>
+              <div className="field-row">
+                <label className="field-label">
+                  <span>Dirección de oficina (envío de factura)</span>
+                  <input
+                    className="input"
+                    value={affiliateForm.direccionOficina}
+                    onChange={(e) => setAffiliateForm({ ...affiliateForm, direccionOficina: e.target.value })}
+                    required
+                  />
+                </label>
+                <label className="field-label">
+                  <span>Contacto para recepción de factura</span>
+                  <input
+                    className="input"
+                    value={affiliateForm.contactoFacturaNombre}
+                    onChange={(e) => setAffiliateForm({ ...affiliateForm, contactoFacturaNombre: e.target.value })}
+                    required
+                  />
+                </label>
+              </div>
+              <div className="field-row">
+                <label className="field-label">
+                  <span>Correo del contacto de factura</span>
+                  <input
+                    type="email"
+                    className="input"
+                    value={affiliateForm.contactoFacturaEmail}
+                    onChange={(e) => setAffiliateForm({ ...affiliateForm, contactoFacturaEmail: e.target.value })}
+                    required
+                  />
+                </label>
+                <label className="field-label">
+                  <span>Responsable de la inscripción</span>
+                  <input
+                    className="input"
+                    value={affiliateForm.responsableNombre}
+                    onChange={(e) => setAffiliateForm({ ...affiliateForm, responsableNombre: e.target.value })}
+                    required
+                  />
+                </label>
+              </div>
               <label className="field-label">
-                <span>Nombre de la Empresa</span>
+                <span>Teléfono del responsable</span>
                 <input
                   className="input"
-                  value={affiliateForm.nombreEmpresa}
-                  onChange={(e) => setAffiliateForm({ ...affiliateForm, nombreEmpresa: e.target.value })}
+                  value={affiliateForm.responsableTelefono}
+                  onChange={(e) => setAffiliateForm({ ...affiliateForm, responsableTelefono: e.target.value })}
                   required
                 />
               </label>
-              <label className="field-label">
-                <span>RIF</span>
-                <input
-                  className="input"
-                  value={affiliateForm.rif}
-                  onChange={(e) => setAffiliateForm({ ...affiliateForm, rif: e.target.value })}
-                  required
-                />
-              </label>
-            </div>
+            </>
           )}
 
           <div className="field-row">
@@ -771,6 +1055,77 @@ export default function AdminDashboard() {
               ))}
             </select>
           </label>
+          <label className="field-label">
+            <span>Ordenar participantes</span>
+            <select className="input" value={certSort} onChange={(e) => setCertSort(e.target.value)}>
+              <option value="nombre-asc">Nombre A-Z</option>
+              <option value="nombre-desc">Nombre Z-A</option>
+            </select>
+          </label>
+        </div>
+
+        <div className="cert-template-editor">
+          <div className="panel-head">
+            <FaAward />
+            <h4>Plantilla general del certificado</h4>
+          </div>
+          <p className="auth-hint">
+            Edita una sola vez el modelo. Al emitir en lote, cada participante recibe sus propios nombre y cédula con este contenido.
+          </p>
+          <div className="field-row">
+            <label className="field-label">
+              <span>Razón / Título</span>
+              <input className="input" value={certTemplate.titulo} onChange={(e) => setTemplateField('titulo', e.target.value)} />
+            </label>
+            <label className="field-label">
+              <span>Fecha</span>
+              <input className="input" type="date" value={certTemplate.fecha} onChange={(e) => setTemplateField('fecha', e.target.value)} />
+            </label>
+          </div>
+          <div className="field-row">
+            <label className="field-label">
+              <span>Duración</span>
+              <input className="input" value={certTemplate.duracion} onChange={(e) => setTemplateField('duracion', e.target.value)} />
+            </label>
+            <label className="field-label">
+              <span>Modalidad</span>
+              <input className="input" value={certTemplate.modalidad} onChange={(e) => setTemplateField('modalidad', e.target.value)} />
+            </label>
+          </div>
+          <LinesEditor
+            label="Contenido del programa (un módulo por línea)"
+            value={certTemplate.contenido}
+            onChange={(v) => setTemplateField('contenido', v)}
+            placeholder="Ej. Módulo 1: Introducción"
+            addLabel="Agregar módulo"
+          />
+          <label className="field-label">
+            <span>Objetivo general</span>
+            <textarea className="input textarea" rows={2} value={certTemplate.objetivo} onChange={(e) => setTemplateField('objetivo', e.target.value)} />
+          </label>
+          <LinesEditor
+            label="Facilitadores (uno por línea)"
+            value={certTemplate.facilitador}
+            onChange={(v) => setTemplateField('facilitador', v)}
+            placeholder="Ej. Nombre del facilitador"
+            addLabel="Agregar facilitador"
+          />
+          <div className="btn-row" style={{ flexWrap: 'wrap', gap: '8px', marginTop: '8px' }}>
+            <button type="button" className="btn btn-outline btn-sm" onClick={loadTemplateFromActivity}>
+              Cargar datos del evento
+            </button>
+            <button type="button" className="btn btn-primary btn-sm" onClick={saveTemplate}>
+              Guardar plantilla
+            </button>
+            <button type="button" className="btn btn-danger btn-sm" onClick={emitAllCertificates} disabled={bulkBusy}>
+              <FaAward /> {bulkBusy ? 'Procesando...' : 'Emitir certificados en lote'}
+            </button>
+            <button type="button" className="btn btn-outline btn-sm" onClick={applyTemplateToIssued} disabled={bulkBusy}>
+              Aplicar plantilla a emitidos
+            </button>
+          </div>
+          {templateMsg && <p className="auth-hint">{templateMsg}</p>}
+          {bulkMsg && <p className="auth-hint">{bulkMsg}</p>}
         </div>
 
         <div className="table-wrap">
@@ -792,7 +1147,7 @@ export default function AdminDashboard() {
                   </td>
                 </tr>
               ) : (
-                certAttendees.map((r) => (
+                certSorted.map((r) => (
                   <tr key={`${r.uid}-${r.actividadId}`}>
                     <td>
                       <div className="admin-student">

@@ -7,6 +7,7 @@ const FIELDS = [
   ['nombres', 'Nombres'],
   ['apellidos', 'Apellidos'],
   ['dni', 'Cédula / DNI'],
+  ['tipoDocumento', 'Tipo de documento (V, E, J, P, G, C, M, R)'],
   ['cedula', 'Cédula (alterno)'],
   ['email', 'Correo electrónico'],
   ['telefono', 'Teléfono'],
@@ -15,6 +16,7 @@ const FIELDS = [
   ['nombreEmpresa', 'Nombre de la empresa'],
   ['cargo', 'Cargo'],
   ['rif', 'RIF'],
+  ['codigoAfiliado', 'Código de afiliado'],
   ['direccionFiscal', 'Dirección fiscal'],
   ['direccionOficina', 'Dirección de oficina']
 ]
@@ -24,7 +26,8 @@ const TIPOS = [
   ['junta', 'Junta Directiva'],
   ['facilitador', 'Facilitador'],
   ['invitado', 'Invitado'],
-  ['exonerado', 'Exonerado']
+  ['exonerado', 'Exonerado'],
+  ['patrocinio', 'Patrocinio']
 ]
 
 // Permite al admin corregir los datos guardados de un participante/afiliado.

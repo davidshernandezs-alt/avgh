@@ -383,6 +383,20 @@ export default function AffiliationPage() {
       setMsg('Debes iniciar sesión para enviar tu solicitud de afiliación.')
       return
     }
+    if (!individual) {
+      const camposEmpresa = [
+        ['razonSocial', 'Razón social'],
+        ['rif', 'RIF'],
+        ['direccion', 'Dirección fiscal'],
+        ['telefonos', 'Teléfonos de la empresa'],
+        ['emailCorp', 'Correo corporativo']
+      ]
+      const faltan = camposEmpresa.filter(([key]) => !String(data[key] || '').trim()).map(([, label]) => label)
+      if (faltan.length) {
+        setMsg(`Completa los datos de la empresa / facturación: ${faltan.join(', ')}.`)
+        return
+      }
+    }
     if (!asDraft) {
       if (!data.pagoFile) {
         setMsg('Adjunta el comprobante de pago para poder enviar tu solicitud.')
@@ -569,11 +583,13 @@ export default function AffiliationPage() {
             <h2>{plan.titulo}</h2>
             <p>{plan.descripcion}</p>
           </div>
-          <div className="aff-plan-price">
-            <small>{plan.precioEtiqueta}</small>
-            <strong>{plan.precio}</strong>
-            <span>{plan.precioNota}</span>
-          </div>
+          {!profile?.afiliado && (
+            <div className="aff-plan-price">
+              <small>{plan.precioEtiqueta}</small>
+              <strong>{plan.precioAnual || plan.precio}</strong>
+              <span>{plan.precioNota}</span>
+            </div>
+          )}
         </header>
 
         <div className="aff-subtabs" role="tablist" aria-label="Secciones de la afiliación">

@@ -12,6 +12,7 @@ import {
 } from 'firebase/auth'
 import { ref, set, update, get, onValue, off } from 'firebase/database'
 import { db, DB_ROOT, getAuthSafe } from '../firebase'
+import { docDigits, documentMatches, normalizeDocument } from '../utils/idDocument'
 
 const AuthContext = createContext(null)
 
@@ -141,8 +142,10 @@ export function AuthProvider({ children }) {
     const currentAuth = getAuthSafe()
     if (!currentAuth) throw new Error('auth-unavailable')
     const cleanId = identifier.trim()
-    const cleanDni = cleanId.replace(/\D/g, '')
-    const cleanPassDni = (password || '').replace(/\D/g, '')
+    // Válido para cédula (V-), RIF (J-) y cualquier otro tipo de documento.
+    const cleanDni = docDigits(cleanId)
+    const cleanPassDni = docDigits(password)
+    const normalizedDoc = cleanId.includes('@') ? '' : normalizeDocument(cleanId)
 
     // 1. Si es email directo, intentar login inmediato sin lecturas previas a DB que fallen por reglas de seguridad
     const possibleEmails = []
@@ -175,7 +178,7 @@ export function AuthProvider({ children }) {
         const usersSnap = await get(ref(db, `${DB_ROOT}/users`))
         const allUsers = usersSnap.val() || {}
         for (const [, u] of Object.entries(allUsers)) {
-          if (String(u.dni || '').trim() === cleanDni || String(u.cedula || '').trim() === cleanDni) {
+          if (documentMatches(u.dni, cleanDni) || documentMatches(u.cedula, cleanDni) || documentMatches(u.rif, cleanDni)) {
             if (u.email && !possibleEmails.includes(u.email.trim().toLowerCase())) {
               try {
                 await signInWithEmailAndPassword(currentAuth, u.email.trim().toLowerCase(), password)
@@ -204,7 +207,7 @@ export function AuthProvider({ children }) {
         for (const [compUid, comp] of Object.entries(allCompanies)) {
           const emps = comp.employees || {}
           for (const [, emp] of Object.entries(emps)) {
-            if (String(emp.dni || '').trim().replace(/\D/g, '') === cleanDni) {
+            if (documentMatches(emp.dni, cleanDni)) {
               const empEmail = (emp.email && emp.email.includes('@') && !emp.email.includes('@avgh.local')) 
                 ? emp.email.toLowerCase() 
                 : `cedula_${cleanDni}@avgh.local`
@@ -216,7 +219,7 @@ export function AuthProvider({ children }) {
                 await set(ref(db, `${DB_ROOT}/users/${uid}`), {
                   nombres: emp.nombres || '',
                   apellidos: emp.apellidos || '',
-                  dni: emp.dni || '',
+                  dni: normalizedDoc || emp.dni || '',
                   email: empEmail,
                   cargo: emp.cargo || '',
                   empresa: comp.nombreEmpresa || '',
@@ -264,8 +267,7 @@ export function AuthProvider({ children }) {
         let foundUser = null
         const allUsers = usersSnap.val() || {}
         for (const [uid, u] of Object.entries(allUsers)) {
-          const d = String(u?.dni || u?.cedula || '').replace(/\D/g, '')
-          if (d === cleanDni) {
+          if (documentMatches(u?.dni, cleanDni) || documentMatches(u?.cedula, cleanDni) || documentMatches(u?.rif, cleanDni)) {
             foundUser = { uid, data: u }
             break
           }
@@ -275,8 +277,7 @@ export function AuthProvider({ children }) {
           for (const [uid, acts] of Object.entries(ins)) {
             const first = Object.values(acts || {})[0]
             const u = first?.user || {}
-            const d = String(u.dni || u.cedula || '').replace(/\D/g, '')
-            if (d === cleanDni) {
+            if (documentMatches(u.dni, cleanDni) || documentMatches(u.cedula, cleanDni) || documentMatches(u.rif, cleanDni)) {
               foundUser = { uid, data: u }
               break
             }
@@ -291,7 +292,7 @@ export function AuthProvider({ children }) {
             const cred = await createUserWithEmailAndPassword(currentAuth, email, password)
             await set(ref(db, `${DB_ROOT}/users/${cred.user.uid}`), {
               ...u,
-              dni: u.dni || cleanDni,
+              dni: normalizedDoc || u.dni || cleanDni,
               email,
               uidOrigen: foundUser.uid || '',
               fechaRegistro: u.fechaRegistro || Date.now()

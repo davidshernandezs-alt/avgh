@@ -5,13 +5,14 @@ import { db, DB_ROOT } from '../firebase'
 import { useLang } from '../i18n'
 import { localize } from '../utils/localized'
 import { formatDate } from '../components/ActivityCard'
-import { useBankConfig } from '../data/useData'
+import { useBankConfig, useActivities } from '../data/useData'
 import { cameraSupport } from '../utils/permissions'
 import { notifyScan } from '../components/ScanToast'
 
 export default function AdminQRValidation() {
   const { t, lang } = useLang()
   const { config: bankConfig } = useBankConfig()
+  const { items: actividades } = useActivities()
   const [code, setCode] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -23,6 +24,10 @@ export default function AdminQRValidation() {
   const [customUrl, setCustomUrl] = useState('')
   const [isEditingUrl, setIsEditingUrl] = useState(false)
   const [urlMsg, setUrlMsg] = useState(false)
+  const [onlineCode, setOnlineCode] = useState('')
+  const [onlineEventId, setOnlineEventId] = useState('')
+  const [onlineBusy, setOnlineBusy] = useState(false)
+  const [onlineMsg, setOnlineMsg] = useState('')
 
   const videoRef = useRef(null)
   const streamRef = useRef(null)
@@ -89,6 +94,61 @@ export default function AdminQRValidation() {
       alert('Error al guardar la URL')
     } finally {
       setBusy(false)
+    }
+  }
+
+  const validateOnlineCode = async (e) => {
+    e.preventDefault()
+    const codigo = onlineCode.trim().toUpperCase()
+    if (!codigo) return
+    setOnlineBusy(true)
+    setOnlineMsg('')
+    try {
+      const allSnap = await get(ref(db, `${DB_ROOT}/inscripciones`))
+      const all = allSnap.val() || {}
+      let found = null
+      for (const [uid, acts] of Object.entries(all)) {
+        for (const [actId, data] of Object.entries(acts || {})) {
+          if (String(data?.codigoAsistenciaOnline || '').toUpperCase() !== codigo) continue
+          if (onlineEventId && actId !== onlineEventId) continue
+          found = { uid, actId, data }
+          break
+        }
+        if (found) break
+      }
+      if (!found) {
+        setOnlineMsg('❌ No se encontró ese código de asistencia online.')
+        return
+      }
+      const actSnap = await get(ref(db, `${DB_ROOT}/actividades/${found.actId}`))
+      const act = actSnap.val()
+      const modalidad = String((act?.modalidad && typeof act.modalidad === 'object')
+        ? (act.modalidad.es || act.modalidad.en || '')
+        : (act?.modalidad || '')).toLowerCase()
+      if (!['online', 'virtual', 'en línea'].some((x) => modalidad.includes(x))) {
+        setOnlineMsg('⚠️ Esta inscripción no es online. Usa el lector de QR.')
+        return
+      }
+      window.__avghAttendanceUpdateUntil = Date.now() + 2500
+      await update(ref(db, `${DB_ROOT}/inscripciones/${found.uid}/${found.actId}`), {
+        presente: true,
+        fechaAsistencia: Date.now()
+      })
+      playSuccessBeep()
+      const u = found.data?.user || {}
+      const nombre = `${u.nombres || ''} ${u.apellidos || ''}`.trim() || 'Participante'
+      notifyScan({
+        nombre,
+        cedula: u.dni || u.cedula || '',
+        empresa: u.nombreEmpresa || u.empresa || '',
+        actividad: act?.titulo ? (typeof act.titulo === 'object' ? (act.titulo.es || act.titulo.en) : act.titulo) : ''
+      })
+      setOnlineMsg(`✅ Asistencia online validada: ${nombre}`)
+      setOnlineCode('')
+    } catch {
+      setOnlineMsg('❌ No se pudo validar el código.')
+    } finally {
+      setOnlineBusy(false)
     }
   }
 
@@ -198,10 +258,13 @@ export default function AdminQRValidation() {
       }
 
       // Marcar asistencia presencial (presente: true) en la base de datos
+      const hoy = new Date().toISOString().slice(0, 10)
+      const esMultidia = Array.isArray(act?.fechas) && act.fechas.length > 0
       window.__avghAttendanceUpdateUntil = Date.now() + 2500
       await update(ref(db, `${DB_ROOT}/inscripciones/${foundUid}/${actividadId}`), {
         presente: true,
-        fechaAsistencia: Date.now()
+        fechaAsistencia: Date.now(),
+        ...(esMultidia ? { [`asistenciaDias/${hoy}`]: true } : {})
       })
       const updatedInsc = { ...insc, presente: true }
       playSuccessBeep()
@@ -379,6 +442,13 @@ export default function AdminQRValidation() {
           </button>
           <button
             type="button"
+            className={`btn ${shareMode === 'online' ? 'btn-primary' : 'btn-outline'} btn-sm`}
+            onClick={() => setShareMode('online')}
+          >
+            💻 Validación online
+          </button>
+          <button
+            type="button"
             className={`btn ${shareMode === 'share' ? 'btn-primary' : 'btn-outline'} btn-sm`}
             onClick={() => setShareMode('share')}
           >
@@ -387,7 +457,40 @@ export default function AdminQRValidation() {
         </div>
       </div>
 
-      {shareMode === 'share' ? (
+      {shareMode === 'online' ? (
+        <div className="admin-section">
+          <h3>Validar asistencia online</h3>
+          <p className="auth-hint">
+            Ingresa el código de asistencia online que se generó al aprobar la inscripción del participante.
+            Solo aplica a eventos en modalidad online. Marca la asistencia y activa la silla como el escaneo QR.
+          </p>
+          <form onSubmit={validateOnlineCode} className="form" style={{ maxWidth: '560px' }}>
+            <label className="field-label">
+              <span>Evento (opcional para acotar la búsqueda)</span>
+              <select className="input" value={onlineEventId} onChange={(e) => setOnlineEventId(e.target.value)}>
+                <option value="">Todos los eventos online</option>
+                {actividades.map((a) => (
+                  <option key={a.id} value={a.id}>{localize(a.titulo, lang)}</option>
+                ))}
+              </select>
+            </label>
+            <label className="field-label">
+              <span>Código de asistencia online</span>
+              <input
+                className="input"
+                value={onlineCode}
+                onChange={(e) => setOnlineCode(e.target.value)}
+                placeholder="AVGH-ON-XXXXXX"
+                autoComplete="off"
+              />
+            </label>
+            <button type="submit" className="btn btn-primary" disabled={onlineBusy || !onlineCode.trim()}>
+              <FaCheck /> {onlineBusy ? 'Validando...' : 'Validar asistencia online'}
+            </button>
+          </form>
+          {onlineMsg && <p className="auth-hint" style={{ marginTop: '10px' }}>{onlineMsg}</p>}
+        </div>
+      ) : shareMode === 'share' ? (
         <div className="admin-section" style={{ textAlign: 'center', padding: '20px 0' }}>
           <h3>Código QR para Compartir la Aplicación AVGH</h3>
           <p className="auth-hint" style={{ maxWidth: '500px', margin: '0 auto 20px' }}>

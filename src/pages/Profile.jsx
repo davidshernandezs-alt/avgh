@@ -292,6 +292,11 @@ export default function Profile() {
   if (loading) return <div className="page"><div className="loading">{t('cat.loading')}</div></div>
 
   const fullName = profile ? `${profile.nombres || ''} ${profile.apellidos || ''}`.trim() : ''
+  // Un usuario se considera "de empresa" si es jurídico o si está afiliado
+  // corporativamente (incluye a los empleados registrados por la empresa).
+  const esAfiliadoCorporativo = profile?.afiliado === true && profile?.tipoAfiliacion === 'corporativo'
+  const mostrarBloqueEmpresa = profile?.tipoPersona === 'juridico' || esAfiliadoCorporativo
+  const empresaNombre = profile?.nombreEmpresa || profile?.empresa || ''
 
   return (
     <div className="page">
@@ -302,6 +307,12 @@ export default function Profile() {
         <div className="page-head-text">
           <h1>{t('profile.title')}</h1>
         </div>
+      </div>
+
+      <div className="btn-row" style={{ marginBottom: '16px' }}>
+        <button className="btn btn-outline btn-sm text-danger" onClick={() => logout()}>
+          <FaPowerOff /> {t('profile.logout')}
+        </button>
       </div>
 
       {notifAprobacion && !notifOculta && (
@@ -342,6 +353,7 @@ export default function Profile() {
           <div className="profile-info">
             <h2>{fullName || user?.email}</h2>
             <p>{profile?.email || user?.email}</p>
+            {profile?.codigoAfiliado && <span className="badge-member">Código: {profile.codigoAfiliado}</span>}
             {profile?.afiliado && <span className="badge-member">{t('profile.member')}</span>}
           </div>
           {!editing && (
@@ -375,12 +387,12 @@ export default function Profile() {
           </p>
         )}
 
-        {!editing && profile?.tipoPersona === 'juridico' && (
+        {!editing && mostrarBloqueEmpresa && (
           <div className="company-block">
             <h4>{t('profile.companyData')}</h4>
             <ul className="admin-list">
               <li><strong>{t('home.rif')}:</strong> {profile.rif || t('admin.notProvided')}</li>
-              <li><strong>{t('home.nombreEmpresa')}:</strong> {profile.nombreEmpresa || t('admin.notProvided')}</li>
+              <li><strong>{t('home.nombreEmpresa')}:</strong> {empresaNombre || t('admin.notProvided')}</li>
               <li><strong>{t('home.cargo')}:</strong> {profile.cargo || t('admin.notProvided')}</li>
               <li><strong>{t('home.telefonoEmpresa')}:</strong> {profile.telefonoEmpresa || t('admin.notProvided')}</li>
               <li><strong>{t('home.direccionFiscal')}:</strong> {profile.direccionFiscal || t('admin.notProvided')}</li>
@@ -396,7 +408,7 @@ export default function Profile() {
         )}
 
         {!editing && profile?.tipoPersona === 'juridico' && (
-          <CompanyEmployees companyUid={user?.uid} companyName={profile?.nombreEmpresa} />
+          <CompanyEmployees companyUid={user?.uid} companyName={empresaNombre} />
         )}
 
         {editing ? (
@@ -606,6 +618,9 @@ export default function Profile() {
                       {ins.monto > 0 ? ` · ${CURRENCY}${ins.monto}` : ''}
                     </span>
                     {ins.nota && <span className="list-sub admin-note">Nota: {ins.nota}</span>}
+                    {ins.codigoAsistenciaOnline && (
+                      <span className="list-sub">Código asistencia online: <strong>{ins.codigoAsistenciaOnline}</strong></span>
+                    )}
                     {isConfirmed && !isPaid && (
                       <span className="list-sub" style={{ color: 'var(--warn)', fontWeight: 600, marginTop: '4px', display: 'block' }}>
                         ⚠️ {t('profile.invoiceReminder')}

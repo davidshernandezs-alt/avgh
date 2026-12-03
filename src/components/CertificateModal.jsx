@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
-import { FaXmark, FaPrint, FaEnvelope, FaCircleCheck, FaAward, FaTrash } from 'react-icons/fa6'
+import { FaXmark, FaPrint, FaEnvelope, FaCircleCheck, FaAward, FaTrash, FaPlus } from 'react-icons/fa6'
 import { useLang } from '../i18n'
 import { localize } from '../utils/localized'
 import { formatDate } from '../components/ActivityCard'
 import { useAuth } from '../auth/AuthContext'
-import { saveUserCertificate, deleteUserCertificate } from '../data/useData'
+import { saveUserCertificate, deleteUserCertificate, useCertificateTemplate } from '../data/useData'
 import { downloadCertificatePDF } from '../utils/certificatePdf'
 import firma1Url from '../assets/firma-nombre-1.png'
 import firma2Url from '../assets/firma-nombre-2.png'
@@ -49,6 +49,41 @@ function SignatureUpload({ label, value, onChange }) {
   )
 }
 
+export function LinesEditor({ label, value, onChange, placeholder, addLabel, hint }) {
+  const lines = (value || '').split('\n')
+  const updateLine = (i, v) => {
+    const next = [...lines]
+    next[i] = v
+    onChange(next.join('\n'))
+  }
+  const removeLine = (i) => onChange(lines.filter((_, idx) => idx !== i).join('\n'))
+  return (
+    <div className="field-label">
+      <span>{label}</span>
+      <div className="lines-editor">
+        {lines.map((line, i) => (
+          <div className="lines-editor-row" key={i}>
+            <span className="lines-editor-num">{i + 1}</span>
+            <input
+              className="input"
+              value={line}
+              placeholder={placeholder}
+              onChange={(e) => updateLine(i, e.target.value)}
+            />
+            <button type="button" className="btn-icon btn-icon-danger" onClick={() => removeLine(i)} aria-label="Quitar línea">
+              <FaTrash />
+            </button>
+          </div>
+        ))}
+        <button type="button" className="btn btn-outline btn-sm" onClick={() => onChange([...lines, ''].join('\n'))}>
+          <FaPlus /> {addLabel}
+        </button>
+      </div>
+      {hint && <em>{hint}</em>}
+    </div>
+  )
+}
+
 function SignatureBlock({ name, role, image }) {
   return (
     <div className="certificate-signature">
@@ -67,6 +102,7 @@ export default function CertificateModal({ user, insc, act, mode = 'admin', save
   const { t, lang } = useLang()
   const { profile } = useAuth()
   const isAdmin = mode === 'admin'
+  const certificateTemplate = useCertificateTemplate()
 
   const activity = act || insc || {}
   const titulo = localize(activity?.titulo, lang) || 'Curso / Taller / Evento'
@@ -96,13 +132,17 @@ export default function CertificateModal({ user, insc, act, mode = 'admin', save
   }
 
   const [cert, setCert] = useState(() => {
-    const src = saved && Object.keys(EMPTY_CERT).some((k) => saved[k] !== undefined) ? saved : fromActivity
+    const src = saved && Object.keys(EMPTY_CERT).some((k) => saved[k] !== undefined)
+      ? saved
+      : (isAdmin && certificateTemplate
+        ? { ...fromActivity, ...certificateTemplate, nombre: nombreCompleto, cedula: cedulaParticipante }
+        : fromActivity)
     const base = { ...EMPTY_CERT }
     Object.keys(EMPTY_CERT).forEach((k) => {
       base[k] = src?.[k] ?? ''
     })
     if (cedulaParticipante) base.cedula = cedulaParticipante
-    if (activity?.fecha) base.fecha = activity.fecha
+    if (activity?.fecha && !base.fecha) base.fecha = activity.fecha
     if (!base.firma1Imagen) base.firma1Imagen = EMPTY_CERT.firma1Imagen
     if (!base.firma2Imagen) base.firma2Imagen = EMPTY_CERT.firma2Imagen
     if (!base.afiliadoLogo1) base.afiliadoLogo1 = EMPTY_CERT.afiliadoLogo1
@@ -117,10 +157,22 @@ export default function CertificateModal({ user, insc, act, mode = 'admin', save
     if (!base.firma2Cargo) base.firma2Cargo = EMPTY_CERT.firma2Cargo
     return base
   })
+  const [touched, setTouched] = useState(false)
   const [busy, setBusy] = useState(false)
   const [savedOk, setSavedOk] = useState(false)
 
+  useEffect(() => {
+    if (!isAdmin || saved || touched || !certificateTemplate) return
+    setCert((prev) => ({
+      ...prev,
+      ...certificateTemplate,
+      nombre: nombreCompleto,
+      cedula: cedulaParticipante
+    }))
+  }, [certificateTemplate, isAdmin, saved, touched, nombreCompleto, cedulaParticipante])
+
   const set = (key, value) => {
+    setTouched(true)
     setCert((prev) => ({ ...prev, [key]: value }))
     setSavedOk(false)
   }
@@ -138,7 +190,9 @@ export default function CertificateModal({ user, insc, act, mode = 'admin', save
   const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre']
   const fmtFechaCert = (v) => {
     if (!v) return ''
-    const d = new Date(v)
+    // Evitar que 'YYYY-MM-DD' se interprete como UTC y se desplace un día.
+    const normalizado = /^\d{4}-\d{2}-\d{2}$/.test(String(v)) ? `${v}T12:00:00` : v
+    const d = new Date(normalizado)
     if (isNaN(d.getTime())) return String(v)
     return `${d.getDate()} de ${MESES[d.getMonth()]} del ${d.getFullYear()}`
   }
@@ -281,18 +335,26 @@ export default function CertificateModal({ user, insc, act, mode = 'admin', save
                 <input className="input" value={cert.modalidad} onChange={(e) => set('modalidad', e.target.value)} />
               </label>
             </div>
-            <label className="field-label">
-              <span>Contenido del programa (título / módulos, uno por línea)</span>
-              <textarea className="input textarea" rows={5} value={cert.contenido} onChange={(e) => set('contenido', e.target.value)} />
-            </label>
+            <LinesEditor
+              label="Contenido del programa (un módulo por línea)"
+              value={cert.contenido}
+              onChange={(v) => set('contenido', v)}
+              placeholder="Ej. Módulo 1: Introducción"
+              addLabel="Agregar módulo"
+              hint="Cada línea aparece como un punto en la segunda hoja del certificado."
+            />
             <label className="field-label">
               <span>Objetivo general</span>
               <textarea className="input textarea" rows={3} value={cert.objetivo} onChange={(e) => set('objetivo', e.target.value)} />
             </label>
-            <label className="field-label">
-              <span>Facilitador</span>
-              <textarea className="input textarea" rows={3} value={cert.facilitador} onChange={(e) => set('facilitador', e.target.value)} />
-            </label>
+            <LinesEditor
+              label="Facilitadores (uno por línea)"
+              value={cert.facilitador}
+              onChange={(v) => set('facilitador', v)}
+              placeholder="Ej. Nombre del facilitador"
+              addLabel="Agregar facilitador"
+              hint="Los facilitadores se mostrarán uno debajo de otro en la segunda hoja."
+            />
             <div className="field-row">
               <label className="field-label">
                 <span>Firma 1 - Nombre</span>
@@ -344,8 +406,7 @@ export default function CertificateModal({ user, insc, act, mode = 'admin', save
               transform: `scale(${viewScale})`,
               transformOrigin: 'top left',
               position: 'relative',
-              left: `${Math.max(0, (viewWidth - 780 * viewScale) / 2)}px`,
-              height: viewHeight ? `${viewHeight * viewScale}px` : undefined
+              left: `${Math.max(0, (viewWidth - 780 * viewScale) / 2)}px`
             }}
           >
             <div className="certificate-body" id="printable-certificate">
@@ -354,7 +415,7 @@ export default function CertificateModal({ user, insc, act, mode = 'admin', save
             <div className="certificate-otorga">Otorga el presente certificado a:</div>
             <div className="certificate-recipient">{cert.nombre}</div>
             {cert.cedula && <div className="certificate-meta">Cédula: {cert.cedula}</div>}
-            <div className="certificate-program">Por haber participado en el programa de:</div>
+            <div className="certificate-program">Por haber participado en:</div>
             <div className="certificate-program-title">{cert.titulo}</div>
             <div className="certificate-stack">
               <div>{cert.fecha ? `Caracas, ${fmtFechaCert(cert.fecha)}` : '____'}</div>
@@ -377,8 +438,7 @@ export default function CertificateModal({ user, insc, act, mode = 'admin', save
           </div>
 
           <div className="certificate-page certificate-page-alt">
-            <div className="certificate-kicker">Contenido</div>
-            <div className="certificate-program-title">{cert.titulo}</div>
+            <div className="certificate-kicker">La Asociación Venezolana de Gestión Humana (AVGH)</div>
             {objective && (
               <>
                 <div className="certificate-program">Objetivo general:</div>
@@ -391,8 +451,12 @@ export default function CertificateModal({ user, insc, act, mode = 'admin', save
                 <li key={idx}>{m}</li>
               ))}
             </ol>
-            <div className="certificate-program">Facilitador:</div>
-            <div className="certificate-facilitator">{cert.facilitador}</div>
+            <div className="certificate-program">Facilitador/es:</div>
+            <div className="certificate-facilitator">
+              {facilitatorLines.length > 0
+                ? facilitatorLines.map((line, i) => <div key={i}>{line}</div>)
+                : (cert.facilitador || '—')}
+            </div>
           </div>
             </div>
           </div>

@@ -22,6 +22,13 @@ export function isPdfUrl(dataUrl) {
   return String(dataUrl || '').startsWith('data:application/pdf')
 }
 
+// Detecta PDFs tanto en data URL como en objetos { dataUrl, type, name }.
+export function isPdfReceipt(receipt) {
+  const r = getReceipt(receipt)
+  if (!r) return false
+  return isPdfUrl(r.url) || String(r.type || '').includes('pdf') || /\.pdf$/i.test(r.name || '')
+}
+
 export function fileNameFor(receipt, fallback = 'comprobante') {
   const base = (receipt?.name || fallback).replace(/\.[^.]+$/, '')
   return `${base}.${extFromMime(receipt?.type || (isPdfUrl(receipt?.url) ? 'application/pdf' : ''))}`
@@ -36,18 +43,35 @@ export async function viewReceipt(receipt) {
   const r = getReceipt(receipt)
   if (!r) return
   const url = await toObjectUrl(r.url)
-  const win = window.open(url, '_blank', 'noopener,noreferrer')
-  if (!win) window.location.href = url
-  setTimeout(() => URL.revokeObjectURL(url), 60000)
+  // Se muestra dentro de la app (los navegadores bloquean abrir data: en otra pestaña).
+  const isPdf = isPdfReceipt(receipt)
+  const isImage = !isPdf && (
+    String(r.url).startsWith('data:image/') || String(r.type || '').startsWith('image/')
+  )
+  window.dispatchEvent(new CustomEvent('avgh:view-receipt', {
+    detail: { url, name: fileNameFor(r), isPdf, isImage }
+  }))
+  setTimeout(() => URL.revokeObjectURL(url), 5 * 60 * 1000)
 }
 
-export function downloadReceipt(receipt, fallback) {
+export async function downloadReceipt(receipt, fallback) {
   const r = getReceipt(receipt)
   if (!r) return
-  const a = document.createElement('a')
-  a.href = r.url
-  a.download = fileNameFor(r, fallback)
-  document.body.appendChild(a)
-  a.click()
-  a.remove()
+  // Convertimos a blob: para que la descarga funcione también con data:.
+  let url = r.url
+  let temporary = false
+  try {
+    if (String(r.url).startsWith('data:')) {
+      url = await toObjectUrl(r.url)
+      temporary = true
+    }
+    const a = document.createElement('a')
+    a.href = url
+    a.download = fileNameFor(r, fallback)
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+  } finally {
+    if (temporary) setTimeout(() => URL.revokeObjectURL(url), 60 * 1000)
+  }
 }

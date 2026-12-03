@@ -7,7 +7,7 @@ import { db, DB_ROOT } from '../firebase'
 import { formatDate } from '../components/ActivityCard'
 import { localize } from '../utils/localized'
 import { CURRENCY } from '../config'
-import { getReceipt, isPdfUrl, viewReceipt, downloadReceipt } from '../utils/receiptFile'
+import { getReceipt, isPdfReceipt, viewReceipt, downloadReceipt } from '../utils/receiptFile'
 
 const paymentLabels = {
   transfer: 'insc.payment.transfer',
@@ -324,7 +324,6 @@ export default function AdminPayments() {
                     r.factura.concepto && typeof r.factura.concepto === 'object'
                       ? localize(r.factura.concepto, lang)
                       : r.factura.concepto
-                  const isPdf = r.factura.comprobante?.startsWith('data:application/pdf')
                   return (
                     <tr key={`${r.uid}-${r.facturaId}`}>
                       <td>
@@ -362,7 +361,7 @@ export default function AdminPayments() {
                       <td>
                         {r.factura.comprobante ? (
                           <div className="payment-receipt-cell">
-                            {!isPdfUrl(r.factura.comprobante) && (
+                            {!isPdfReceipt(r.factura.comprobante) && (
                               <button className="receipt-thumb-link" onClick={() => viewReceipt(r.factura.comprobante)} title="Ver comprobante ampliado">
                                 <img src={getReceipt(r.factura.comprobante)?.url} alt="Comprobante" className="receipt-thumb" />
                               </button>

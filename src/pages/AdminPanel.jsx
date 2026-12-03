@@ -66,11 +66,13 @@ import AdminDashboard from './AdminDashboard'
 import TicketModal from '../components/TicketModal'
 import CertificateModal from '../components/CertificateModal'
 import AdminQuestions from '../components/AdminQuestions'
+import AdminSurveyEditor from '../components/AdminSurveyEditor'
 import ScanToast from '../components/ScanToast'
 import AdminEditPersonModal from '../components/AdminEditPersonModal'
+import AttachmentButtons from '../components/AttachmentButtons'
 import Toggle from '../components/Toggle'
 import { importarExcelInscritos, parsearExcelInscritos } from '../data/excelImport'
-import { getReceipt, isPdfUrl, viewReceipt, downloadReceipt } from '../utils/receiptFile'
+import { getReceipt, isPdfReceipt, viewReceipt, downloadReceipt } from '../utils/receiptFile'
 
 const paymentLabels = {
   transfer: 'insc.payment.transfer',
@@ -107,6 +109,15 @@ function PagoBadge({ row }) {
   const cls = pagado ? 'Confirmada' : estado === 'rechazada' ? 'Rechazada' : 'pendiente'
   const label = pagado ? 'Pagado' : estado === 'rechazada' ? t('insc.statusRechazada') : 'Pendiente de pago'
   return <span className={`badge badge-${cls}`}>{label}</span>
+}
+
+const generarCodigoOnline = () => `AVGH-ON-${Math.random().toString(36).slice(2, 8).toUpperCase()}`
+
+const esActividadOnline = (act) => {
+  if (!act) return false
+  const m = act.modalidad
+  const valor = String((m && typeof m === 'object') ? (m.es || m.en || '') : (m || '')).toLowerCase()
+  return valor.includes('online') || valor.includes('en línea') || valor.includes('virtual')
 }
 
 function RequestsTab() {
@@ -189,7 +200,15 @@ function RequestsTab() {
     setMsg('')
     try {
       await setInscripcionEstado({ uid: selected.uid, actividadId: selected.actividadId, estado, nota })
-      setMsg(t('admin.stateUpdated'))
+      let mensaje = t('admin.stateUpdated')
+      if ((estado === 'confirmada' || estado === 'aprobada') && esActividadOnline(activ) && !row?.codigoAsistenciaOnline) {
+        const codigo = generarCodigoOnline()
+        await update(ref(db, `${DB_ROOT}/inscripciones/${selected.uid}/${selected.actividadId}`), {
+          codigoAsistenciaOnline: codigo
+        })
+        mensaje += ` · Código de asistencia online: ${codigo}`
+      }
+      setMsg(mensaje)
     } catch {
       setMsg(t('admin.sessionError'))
     } finally {
@@ -366,15 +385,37 @@ function RequestsTab() {
                   className="btn btn-outline"
                   target="_blank"
                   rel="noopener noreferrer"
-                  href={`https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(row.user?.email || '')}&su=${encodeURIComponent('Carnet QR de Inscripción - AVGH')}&body=${encodeURIComponent(`Hola ${row.user?.nombres || ''},\n\nTus datos e inscripción al curso "${activ ? localize(activ.titulo, lang) : ''}" han sido procesados y validados con éxito.\n\nAdjunto a este correo encontrarás tu Carnet de Acceso en PDF que incluye tu código QR oficial y los datos de tu inscripción ya pagada. También puedes consultar o presentar tu código QR en cualquier momento desde tu perfil de usuario en la plataforma.\n\n¡Te esperamos!\nAsociación Venezolana de Gestión Humana (AVGH)`)}`}
+                  href={`https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(row.user?.email || '')}&su=${encodeURIComponent('Carnet QR de Inscripción - AVGH')}&body=${encodeURIComponent(`Hola ${row.user?.nombres || ''},\n\nTus datos e inscripción al curso "${activ ? localize(activ.titulo, lang) : ''}" han sido procesados y validados con éxito.\n\nAdjunto a este correo encontrarás tu Carnet de Acceso en PDF que incluye tu código QR oficial y los datos de tu inscripción ya pagada. También puedes consultar o presentar tu código QR en cualquier momento desde tu perfil de usuario en la plataforma.${row.codigoAsistenciaOnline ? `\n\nTu código de asistencia online es: ${row.codigoAsistenciaOnline}` : ''}\n\n¡Te esperamos!\nAsociación Venezolana de Gestión Humana (AVGH)`)}`}
                 >
                   ✉️ Enviar QR por correo (Gmail)
                 </a>
                 <button className="btn btn-outline" onClick={() => setShowTicket(true)}>
                   🖨️ Ver / Descargar Carnet PDF
                 </button>
+                {row?.codigoAsistenciaOnline && (
+                  <button
+                    className="btn btn-outline"
+                    onClick={() => {
+                      navigator.clipboard.writeText(row.codigoAsistenciaOnline)
+                      setMsg(`Código copiado: ${row.codigoAsistenciaOnline}`)
+                    }}
+                    title="Copiar para compartir por WhatsApp o correo"
+                  >
+                    📋 Copiar código online
+                  </button>
+                )}
               </div>
-              {msg && <p className="form-success">{msg}</p>}
+              {(msg || row?.codigoAsistenciaOnline) && (
+                <div>
+                  {msg && <p className="form-success">{msg}</p>}
+                  {row?.codigoAsistenciaOnline && (
+                    <p className="auth-hint">
+                      <strong>Código de asistencia online:</strong> {row.codigoAsistenciaOnline}
+                      {' · '}Código de afiliado: {row.user?.codigoAfiliado || '—'}
+                    </p>
+                  )}
+                </div>
+              )}
             </div>
 
             {showTicket && (
@@ -452,6 +493,7 @@ function RequestsTab() {
                     <option value="junta">Junta Directiva</option>
                     <option value="facilitador">Facilitador</option>
                     <option value="exonerado">Exonerado (Sin costo)</option>
+                    <option value="patrocinio">Patrocinio</option>
                   </select>
                 </li>
               </ul>
@@ -477,7 +519,7 @@ function RequestsTab() {
             {receipt?.comprobante ? (
               (() => {
                 const r = getReceipt(receipt.comprobante)
-                const pdf = isPdfUrl(r?.url)
+                const pdf = isPdfReceipt(receipt.comprobante)
                 return (
                   <div className="receipt-preview">
                     {pdf ? (
@@ -487,7 +529,7 @@ function RequestsTab() {
                     )}
                     <div className="btn-row">
                       <button className="btn btn-primary btn-sm" onClick={() => viewReceipt(receipt.comprobante)}>
-                        <FaFilePdf /> Ver en pestaña nueva
+                        <FaFilePdf /> Ver archivo
                       </button>
                       <button className="btn btn-outline btn-sm" onClick={() => downloadReceipt(receipt.comprobante, receipt.comprobanteNombre)}>
                         Descargar
@@ -550,7 +592,9 @@ function ActivityForm({ initial, onCancel }) {
     cupo: initial.cupo != null ? String(initial.cupo) : '',
     gratisAfiliados: !!initial.gratisAfiliados,
     imagen: initial.imagen || '',
-    imagenBanner: initial.imagenBanner || ''
+    imagenBanner: initial.imagenBanner || '',
+    fechas: Array.isArray(initial.fechas) ? initial.fechas.join('\n') : (initial.fechaInicio ? new Date(initial.fechaInicio).toISOString().slice(0, 10) : ''),
+    material: Array.isArray(initial.material) ? initial.material : []
   }))
 
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }))
@@ -563,6 +607,19 @@ function ActivityForm({ initial, onCancel }) {
       setForm((f) => ({ ...f, [key]: stored.dataUrl }))
     } catch (err) {
       setMsg(err.message === 'too-large' ? t('admin.imageTooLarge') : t('admin.imageBadType'))
+    }
+  }
+
+  const onMaterial = async (e) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+    try {
+      const stored = await fileToStorable(file, 1400, 'fit')
+      setForm((f) => ({ ...f, material: [...f.material, { nombre: stored.name, dataUrl: stored.dataUrl, type: stored.type }] }))
+    } catch (err) {
+      setMsg(err.message === 'too-large' ? t('admin.imageTooLarge') : t('admin.imageBadType'))
+    } finally {
+      e.target.value = ''
     }
   }
 
@@ -591,7 +648,9 @@ function ActivityForm({ initial, onCancel }) {
         cupo: Number(form.cupo) || 0,
         gratisAfiliados: !!form.gratisAfiliados,
         imagen: form.imagen,
-        imagenBanner: form.imagenBanner
+        imagenBanner: form.imagenBanner,
+        fechas: form.fechas.split('\n').map((s) => s.trim()).filter(Boolean),
+        material: form.material
       }
       await saveActividad(form.id, act)
       setMsg(t('admin.saved'))
@@ -713,6 +772,18 @@ function ActivityForm({ initial, onCancel }) {
           </label>
         </div>
 
+        <label className="field-label">
+          <span>Fechas de la actividad (una por línea, para eventos de varios días)</span>
+          <textarea
+            className="input textarea"
+            rows={3}
+            value={form.fechas}
+            onChange={set('fechas')}
+            placeholder="2026-12-10&#10;2026-12-11&#10;2026-12-12"
+          />
+          <em>Formato AAAA-MM-DD. Se usará para marcar la asistencia por día.</em>
+        </label>
+
         <div className="field-label gratis-afiliados-box">
           <Toggle
             id="gratisAfiliados"
@@ -747,6 +818,25 @@ function ActivityForm({ initial, onCancel }) {
             <input type="file" accept="image/jpeg,image/png" className="hidden-input" id="act-foto-banner" onChange={(e) => onFoto(e, 'imagenBanner')} />
             <label htmlFor="act-foto-banner" className="btn btn-ghost btn-sm">Subir banner</label>
           </div>
+        </div>
+
+        <div className="field-label">
+          <span>Material de apoyo para los asistentes (PDF o imágenes)</span>
+          <input type="file" accept="application/pdf,image/jpeg,image/png" className="hidden-input" id="act-material" onChange={onMaterial} />
+          <label htmlFor="act-material" className="btn btn-outline btn-sm"><FaFilePdf /> Agregar material</label>
+          {form.material.length > 0 && (
+            <ul className="list" style={{ marginTop: '8px' }}>
+              {form.material.map((m, i) => (
+                <li key={i} className="list-item">
+                  <AttachmentButtons value={m} label="Ver" fallbackName={m.nombre || 'material'} showName />
+                  <button type="button" className="btn-icon btn-icon-danger" onClick={() => setForm((f) => ({ ...f, material: f.material.filter((_, idx) => idx !== i) }))} aria-label="Quitar material">
+                    <FaTrash />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <em>Los asistentes podrán descargarlo desde la vista del evento. Máximo 4 MB por archivo.</em>
         </div>
 
         {msg && <p className="form-error">{msg}</p>}
@@ -1130,10 +1220,36 @@ function InscribedTab() {
     if (tipo === 'junta') return <span className="badge" style={{ background: '#7c3aed', color: '#fff' }}>🟣 Junta Directiva</span>
     if (tipo === 'facilitador') return <span className="badge" style={{ background: '#f59e0b', color: '#fff' }}>🟠 Facilitador</span>
     if (tipo === 'exonerado') return <span className="badge" style={{ background: '#f97316', color: '#fff' }}>🟠 Exonerado</span>
+    if (tipo === 'patrocinio') return <span className="badge" style={{ background: '#0d9488', color: '#fff' }}>🤝 Patrocinio</span>
     return <span className="badge badge-Confirmada">Regular</span>
   }
 
   const canIssueCertificate = (tipo) => (tipo || '') !== 'facilitador'
+
+  const exportParticipants = () => {
+    if (!filterAct) {
+      window.alert('Selecciona primero un curso / evento para descargar la lista de participantes.')
+      return
+    }
+    const data = filtered.map((r, i) => ({
+      'N°': i + 1,
+      'Nombre': `${r.user?.nombres || ''} ${r.user?.apellidos || ''}`.trim(),
+      'Cédula': r.user?.dni || r.user?.cedula || r.user?.rif || '',
+      'Empresa': r.user?.nombreEmpresa || r.user?.empresa || '',
+      'Correo': r.user?.email || '',
+      'Teléfono': r.user?.telefono || '',
+      'Tipo de asistente': r.tipoAsistente || 'regular',
+      'Estado inscripción': r.estado || '',
+      'Pago': ['completada', 'aprobada'].includes(r.factura?.estado) ? 'Pagado' : 'Pendiente',
+      'Asistencia': r.presente === true ? 'Presente' : 'Por llegar',
+      'Fecha de inscripción': r.fecha ? new Date(r.fecha).toLocaleDateString() : ''
+    }))
+    const worksheet = XLSX.utils.json_to_sheet(data)
+    const workbook = XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(workbook, worksheet, 'Participantes')
+    const nombreEvento = actTitle(filterAct).replace(/[^\w\s-]/g, '').trim().slice(0, 45) || 'evento'
+    XLSX.writeFile(workbook, `Participantes_${nombreEvento}.xlsx`)
+  }
 
   const downloadTemplate = () => {
     const data = [
@@ -1242,6 +1358,9 @@ function InscribedTab() {
         </div>
 
         <div className="btn-row">
+          <button className="btn btn-primary btn-sm" onClick={exportParticipants}>
+            <FaFileExcel /> Descargar participantes de este evento
+          </button>
           <button className="btn btn-outline btn-sm" onClick={downloadTemplate}>
             📥 Descargar Plantilla Excel
           </button>
@@ -1387,10 +1506,10 @@ function InscribedTab() {
         </p>
       ) : (
         <div className="table-wrap">
-          <table className="table">
+          <table className="table inscribed-table">
             <thead>
               <tr>
-                <th style={{ width: '36px' }}>
+                <th>
                   <input type="checkbox" checked={allSelected} onChange={toggleAll} aria-label="Seleccionar todos" />
                 </th>
                 <th>Participante</th>
@@ -1532,11 +1651,12 @@ export default function AdminPanel() {
         { id: 'affiliation', label: t('admin.tabAffiliation'), Icon: FaIdCard },
         { id: 'courses', label: t('admin.tabCourses'), Icon: FaBookOpen },
         { id: 'news', label: t('admin.tabNews'), Icon: FaNewspaper },
-        { id: 'bank', label: t('admin.tabBank'), Icon: FaBuildingColumns }
+        { id: 'bank', label: t('admin.tabBank'), Icon: FaBuildingColumns },
+        { id: 'surveys', label: 'Encuestas', Icon: FaClipboardList }
       ]
     }
   }
-  const currentMobileGroup = ['affiliation', 'courses', 'news', 'bank'].includes(tab) ? 'configuration' : 'operation'
+  const currentMobileGroup = ['affiliation', 'courses', 'news', 'bank', 'surveys'].includes(tab) ? 'configuration' : 'operation'
 
   const renderSidebar = (isDrawer = false) =>
     Object.entries(mobileGroups).map(([key, group]) => {
@@ -1663,6 +1783,8 @@ export default function AdminPanel() {
         <AdminQRValidation />
       ) : tab === 'bank' ? (
         <AdminBankConfig />
+      ) : tab === 'surveys' ? (
+        <AdminSurveyEditor />
       ) : tab === 'affiliation' ? (
         <AdminAffiliationConfig />
       ) : tab === 'qa' ? (

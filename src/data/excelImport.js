@@ -94,7 +94,7 @@ export function mapCategoria(cat) {
     return { tipoAsistente: 'facilitador', afiliado: true, planAfiliacion: 'corporativo', perfilAsistente: 'facilitador' }
   }
   if (c.includes('patrocin')) {
-    return { tipoAsistente: 'invitado', afiliado: false, planAfiliacion: '', perfilAsistente: 'asistente' }
+    return { tipoAsistente: 'patrocinio', afiliado: false, planAfiliacion: '', perfilAsistente: 'asistente' }
   }
   if (c.includes('invitad')) {
     return { tipoAsistente: 'invitado', afiliado: false, planAfiliacion: '', perfilAsistente: 'asistente' }

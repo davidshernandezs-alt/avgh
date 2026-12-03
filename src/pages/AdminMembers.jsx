@@ -1,10 +1,14 @@
 import { useState, useEffect, useRef } from 'react'
-import { FaUsers, FaXmark, FaBuilding, FaUser, FaBan, FaUserSlash, FaLockOpen, FaTrash, FaPen, FaFileExcel, FaUpload } from 'react-icons/fa6'
+import { FaUsers, FaXmark, FaBuilding, FaUser, FaBan, FaUserSlash, FaLockOpen, FaTrash, FaPen, FaFileExcel, FaUpload, FaFileInvoice, FaReceipt, FaCheck, FaEye } from 'react-icons/fa6'
+import { ref, get, set, update } from 'firebase/database'
+import { db, DB_ROOT } from '../firebase'
 import { useLang } from '../i18n'
-import { useAllUsers, useAllCompaniesEmployees, setUserEstado, deleteUserAccount } from '../data/useData'
+import { useAllUsers, useAllCompaniesEmployees, useAllFacturas, setUserEstado, setInscripcionEstado, deleteUserAccount } from '../data/useData'
 import { formatDate } from '../components/ActivityCard'
 import AdminEditPersonModal from '../components/AdminEditPersonModal'
+import AttachmentButtons from '../components/AttachmentButtons'
 import { parsearExcelAfiliados, importarAfiliados, descargarPlantillaAfiliados } from '../data/affiliateImport'
+import { CURRENCY } from '../config'
 
 function clientName(user) {
   const full = `${user?.nombres || ''} ${user?.apellidos || ''}`.trim()
@@ -33,10 +37,36 @@ function planLabel(tipo) {
   return tipo === 'corporativo' ? 'Corporativo' : 'Individual'
 }
 
+const BILLING_FIELDS = [
+  ['rif', 'RIF'],
+  ['nombreEmpresa', 'Nombre de la empresa'],
+  ['empresa', 'Empresa'],
+  ['telefonoEmpresa', 'Teléfono de la empresa'],
+  ['direccionFiscal', 'Dirección fiscal'],
+  ['direccionOficina', 'Dirección de oficina para envío de factura'],
+  ['contactoFacturaNombre', 'Nombre de contacto para recepción de factura'],
+  ['contactoFacturaEmail', 'Correo electrónico de contacto'],
+  ['responsableNombre', 'Nombre del responsable de la inscripción'],
+  ['responsableTelefono', 'Teléfono del responsable de la inscripción'],
+  ['comoSeEntero', '¿Cómo se enteró del evento?']
+]
+
+const hasBilling = (u) => BILLING_FIELDS.some(([key]) => Boolean(u?.[key]))
+
+function InvoiceBadge({ estado }) {
+  const pagada = estado === 'completada'
+  return (
+    <span className={`badge ${pagada ? 'badge-activo' : estado === 'rechazada' ? 'badge-bloqueado' : 'badge-noafiliado'}`}>
+      {pagada ? 'Pagada' : estado === 'rechazada' ? 'Rechazada' : 'Pendiente'}
+    </span>
+  )
+}
+
 export default function AdminMembers() {
   const { t, lang } = useLang()
   const { items, loading, error } = useAllUsers()
   const { employees: allEmployees, loading: loadingEmp } = useAllCompaniesEmployees()
+  const { rows: facturasRows } = useAllFacturas()
   const [filter, setFilter] = useState('all')
   const [search, setSearch] = useState('')
   const [sortBy, setSortBy] = useState('nombre-asc')
@@ -49,13 +79,18 @@ export default function AdminMembers() {
   const [uploading, setUploading] = useState(false)
   const [updateExisting, setUpdateExisting] = useState(false)
   const [importMsg, setImportMsg] = useState('')
+  const [invoiceForm, setInvoiceForm] = useState({ concepto: '', monto: '', metodo: 'transfer' })
+  const [invoiceMsg, setInvoiceMsg] = useState('')
+  const [employeeDetail, setEmployeeDetail] = useState(null)
+  const [codeCfg, setCodeCfg] = useState({ prefijo: 'AVGH-', siguiente: 1 })
+  const [codeMsg, setCodeMsg] = useState('')
   const fileInputRef = useRef(null)
   const PAGE_SIZE = 9
 
   const members = items.filter((u) => u.rol !== 'admin')
   const list = members.filter((u) => {
     const matchTipo = filter === 'all' || (u.tipoPersona || 'natural') === filter
-    const texto = `${clientName(u)} ${u.email || ''} ${u.dni || ''}`.toLowerCase()
+    const texto = `${clientName(u)} ${u.email || ''} ${u.dni || ''} ${u.codigoAfiliado || ''}`.toLowerCase()
     return matchTipo && texto.includes(search.toLowerCase())
   })
   list.sort((a, b) => {
@@ -66,11 +101,121 @@ export default function AdminMembers() {
 
   useEffect(() => { setPage(1) }, [filter, search, sortBy])
 
+  useEffect(() => {
+    let active = true
+    get(ref(db, `${DB_ROOT}/config/codigosAfiliados`))
+      .then((snap) => { if (active && snap.val()) setCodeCfg((c) => ({ ...c, ...snap.val() })) })
+      .catch(() => {})
+    return () => { active = false }
+  }, [])
+
+  const saveCodeCfg = async () => {
+    try {
+      await set(ref(db, `${DB_ROOT}/config/codigosAfiliados`), {
+        prefijo: String(codeCfg.prefijo || '').toUpperCase(),
+        siguiente: Math.max(1, Number(codeCfg.siguiente) || 1)
+      })
+      setCodeMsg('✅ Secuencia guardada.')
+    } catch {
+      setCodeMsg('❌ No se pudo guardar la secuencia.')
+    }
+  }
+
+  const assignCode = async (uid) => {
+    const numero = Math.max(1, Number(codeCfg.siguiente) || 1)
+    const codigo = `${String(codeCfg.prefijo || '').toUpperCase()}${String(numero).padStart(4, '0')}`
+    setBusy(uid)
+    try {
+      await setUserEstado(uid, { codigoAfiliado: codigo })
+      const next = { ...codeCfg, siguiente: numero + 1 }
+      setCodeCfg(next)
+      await set(ref(db, `${DB_ROOT}/config/codigosAfiliados`), {
+        prefijo: String(next.prefijo || '').toUpperCase(),
+        siguiente: next.siguiente
+      })
+      setCodeMsg(`✅ Código ${codigo} asignado.`)
+    } catch {
+      window.alert(t('admin.errorSave') || 'Error')
+    } finally {
+      setBusy(null)
+    }
+  }
+
   const totalPages = Math.max(1, Math.ceil(list.length / PAGE_SIZE))
   const currentPage = Math.min(page, totalPages)
   const pageItems = list.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE)
 
   const row = selected ? members.find((m) => m.uid === selected) : null
+
+  const facturasDe = (u) => {
+    if (!u) return []
+    const legacyUid = u.dni ? `emp_${String(u.dni).replace(/\D/g, '')}` : ''
+    return facturasRows.filter((r) => r.uid === u.uid || (legacyUid && r.uid === legacyUid))
+  }
+
+  const employeeFacturas = (emp) => {
+    const digits = String(emp?.dni || '').replace(/\D/g, '')
+    const user = items.find((u) => String(u?.dni || u?.cedula || '').replace(/\D/g, '') === digits)
+    const uid = user?.uid || `emp_${digits}`
+    return facturasRows.filter((r) => r.uid === uid)
+  }
+
+  const validateFactura = async (r) => {
+    if (!window.confirm(`¿Validar la factura ${r.factura?.numero || ''} como pagada?`)) return
+    setBusy(r.uid)
+    setInvoiceMsg('')
+    try {
+      if (r.actividadId) {
+        await setInscripcionEstado({ uid: r.uid, actividadId: r.actividadId, estado: 'confirmada', confirmarPago: true })
+      } else {
+        await update(ref(db, `${DB_ROOT}/facturas/${r.uid}/${r.facturaId}`), {
+          estado: 'completada',
+          validadaFecha: Date.now(),
+          validadaPor: 'admin'
+        })
+      }
+      setInvoiceMsg('✅ Factura validada como pagada.')
+    } catch {
+      setInvoiceMsg('❌ No se pudo validar la factura.')
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const emitFactura = async (u) => {
+    const monto = Number(invoiceForm.monto)
+    if (!invoiceForm.concepto.trim() || !(monto > 0)) {
+      setInvoiceMsg('⚠️ Indica el concepto y un monto mayor a cero.')
+      return
+    }
+    const facturaId = `FAC_${Math.random().toString(36).substring(2, 9)}`
+    const numero = `FAC-${new Date().getFullYear()}-${facturaId.slice(4).toUpperCase()}`
+    setBusy(u.uid)
+    setInvoiceMsg('')
+    try {
+      const facturacion = {}
+      BILLING_FIELDS.forEach(([key]) => { if (u[key]) facturacion[key] = u[key] })
+      await set(ref(db, `${DB_ROOT}/facturas/${u.uid}/${facturaId}`), {
+        numero,
+        concepto: invoiceForm.concepto.trim(),
+        monto,
+        fecha: Date.now(),
+        metodo: invoiceForm.metodo,
+        estado: 'completada',
+        validadaFecha: Date.now(),
+        emitidaPor: 'admin',
+        afiliado: u.afiliado === true,
+        planAfiliacion: u.tipoAfiliacion || '',
+        facturacion
+      })
+      setInvoiceMsg(`✅ Factura ${numero} emitida correctamente.`)
+      setInvoiceForm({ concepto: '', monto: '', metodo: 'transfer' })
+    } catch {
+      setInvoiceMsg('❌ No se pudo emitir la factura.')
+    } finally {
+      setBusy(null)
+    }
+  }
 
   const removeUser = async (uid) => {
     if (!window.confirm(t('admin.confirmDeleteUser') || '¿Estás seguro de eliminar permanentemente a este afiliado y todos sus datos e inscripciones?')) return
@@ -220,6 +365,34 @@ export default function AdminMembers() {
           <option value="recientes">Orden: Más recientes</option>
         </select>
 
+        <div className="code-sequence">
+          <strong>Secuencia de códigos de afiliado</strong>
+          <div className="btn-row" style={{ flexWrap: 'wrap', marginTop: '6px' }}>
+            <label className="field-label">
+              <span>Prefijo</span>
+              <input
+                className="input"
+                style={{ maxWidth: '120px' }}
+                value={codeCfg.prefijo}
+                onChange={(e) => setCodeCfg((c) => ({ ...c, prefijo: e.target.value }))}
+              />
+            </label>
+            <label className="field-label">
+              <span>Próximo número</span>
+              <input
+                type="number"
+                min="1"
+                className="input"
+                style={{ maxWidth: '110px' }}
+                value={codeCfg.siguiente}
+                onChange={(e) => setCodeCfg((c) => ({ ...c, siguiente: e.target.value }))}
+              />
+            </label>
+            <button type="button" className="btn btn-outline btn-sm" onClick={saveCodeCfg}>Guardar secuencia</button>
+          </div>
+          {(codeMsg || codeCfg.siguiente) && <p className="auth-hint">{codeMsg || `Próximo código: ${String(codeCfg.prefijo || '').toUpperCase()}${String(codeCfg.siguiente).padStart(4, '0')}`}</p>}
+        </div>
+
         <div className="btn-row" style={{ marginBottom: '14px', flexWrap: 'wrap' }}>
           <button className="btn btn-outline btn-sm" onClick={descargarPlantillaAfiliados}>
             <FaFileExcel /> Descargar plantilla
@@ -319,6 +492,7 @@ export default function AdminMembers() {
                       : <span className="badge badge-type">{planLabel(u.tipoAfiliacion)}</span>}
                   </div>
                   <div><span>{t('admin.memberSince')}:</span> {formatDate(u.fechaRegistro, lang)}</div>
+                  {u.codigoAfiliado && <div><span>Código afiliado:</span> <strong>{u.codigoAfiliado}</strong></div>}
                 </div>
 
                 <div className="member-actions">
@@ -345,13 +519,24 @@ export default function AdminMembers() {
                       </button>
                     </>
                   ) : (
-                    <button
-                      className="btn btn-outline btn-sm"
-                      disabled={busy === u.uid}
-                      onClick={() => run(u.uid, 'admin.confirmDeaffiliate', { afiliado: false, tipoAfiliacion: null, planAfiliacion: null, afiliadoDesde: null })}
-                    >
-                      <FaUserSlash /> {t('admin.deaffiliateMember')}
-                    </button>
+                    <>
+                      {!u.codigoAfiliado && (
+                        <button
+                          className="btn btn-outline btn-sm"
+                          disabled={busy === u.uid}
+                          onClick={() => assignCode(u.uid)}
+                        >
+                          Asignar código
+                        </button>
+                      )}
+                      <button
+                        className="btn btn-outline btn-sm"
+                        disabled={busy === u.uid}
+                        onClick={() => run(u.uid, 'admin.confirmDeaffiliate', { afiliado: false, tipoAfiliacion: null, planAfiliacion: null, afiliadoDesde: null })}
+                      >
+                        <FaUserSlash /> {t('admin.deaffiliateMember')}
+                      </button>
+                    </>
                   )}
                   <button
                     className={`btn btn-sm ${u.bloqueado ? 'btn-outline' : 'btn-danger-outline'}`}
@@ -424,10 +609,24 @@ export default function AdminMembers() {
                 {row.dni && <li><strong>{t('profile.dni')}:</strong> {row.dni}</li>}
                 {row.edad && <li><strong>{t('profile.age')}:</strong> {row.edad}</li>}
                 {row.sexo && <li><strong>{t('profile.sex')}:</strong> {t(`profile.sex.${row.sexo}`)}</li>}
+                {row.codigoAfiliado && <li><strong>Código de afiliado:</strong> <strong>{row.codigoAfiliado}</strong></li>}
+                {row.bloqueado && <li><strong>Estado:</strong> <span className="badge badge-bloqueado">Bloqueado</span></li>}
+                {row.empresa && <li><strong>Empresa:</strong> {row.empresa}</li>}
+                {row.direccionHabitacion && <li><strong>Dirección de habitación:</strong> {row.direccionHabitacion}</li>}
+                {row.ciudad && <li><strong>Ciudad:</strong> {row.ciudad}</li>}
+                {row.estado && <li><strong>Estado / Región:</strong> {row.estado}</li>}
+                {row.solicitudAfiliacion && (
+                  <li>
+                    <strong>Solicitud de afiliación:</strong> {row.solicitudAfiliacion.estado || '—'}
+                    {' · '}{formatDate(row.solicitudAfiliacion.fecha, lang)}
+                    {row.solicitudAfiliacion.nota ? ` · Nota: ${row.solicitudAfiliacion.nota}` : ''}
+                  </li>
+                )}
+                {row.datosEmpresaSincronizados && <li><strong>Datos de empresa:</strong> sincronizados con la empresa</li>}
               </ul>
             </div>
 
-            {row.tipoPersona === 'juridico' && (
+            {(row.tipoPersona === 'juridico' || (row.afiliado && row.tipoAfiliacion === 'corporativo')) && (
               <div className="admin-section">
                 <h4>{t('home.companyData')}</h4>
                 <ul className="admin-list">
@@ -457,8 +656,21 @@ export default function AdminMembers() {
                         .filter((e) => e.companyUid === row.uid)
                         .map((emp) => (
                           <li key={emp.id} style={{ padding: '8px 0', borderBottom: '1px solid var(--border)' }}>
-                            <strong>{emp.nombres} {emp.apellidos}</strong><br />
-                            <small>Cédula: {emp.dni} · Cargo: {emp.cargo || 'N/D'} · Email: {emp.email || 'N/D'}</small>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px', alignItems: 'center' }}>
+                              <div>
+                                <strong>{emp.nombres} {emp.apellidos}</strong><br />
+                                <small>Cédula: {emp.dni} · Cargo: {emp.cargo || 'N/D'} · Email: {emp.email || 'N/D'}</small>
+                                {(emp.rif || emp.direccionFiscal || emp.contactoFacturaNombre) && (
+                                  <small style={{ display: 'block', marginTop: '4px' }}>
+                                    RIF: {emp.rif || 'N/D'} · Dir. fiscal: {emp.direccionFiscal || 'N/D'} · Contacto factura: {emp.contactoFacturaNombre || 'N/D'}
+                                  </small>
+                                )}
+                                {emp.sincronizadoFecha && <small style={{ display: 'block' }}>Sincronizado: {formatDate(emp.sincronizadoFecha, lang)}</small>}
+                              </div>
+                              <button className="btn btn-outline btn-sm" onClick={() => setEmployeeDetail(emp)}>
+                                <FaEye /> Ver
+                              </button>
+                            </div>
                           </li>
                         ))}
                     </ul>
@@ -466,6 +678,95 @@ export default function AdminMembers() {
                 </details>
               </div>
             )}
+
+            {!((row.tipoPersona === 'juridico' || (row.afiliado && row.tipoAfiliacion === 'corporativo'))) && hasBilling(row) && (
+              <div className="admin-section">
+                <h4>Datos de facturación</h4>
+                <ul className="admin-list">
+                  {BILLING_FIELDS.filter(([key]) => Boolean(row[key])).map(([key, label]) => (
+                    <li key={key}><strong>{label}:</strong> {key === 'comoSeEntero' && t(`home.comoSeEntero.${row[key]}`).startsWith('home.') ? row[key] : (key === 'comoSeEntero' ? t(`home.comoSeEntero.${row[key]}`) : row[key])}</li>
+                  ))}
+                  {row.datosEmpresaSincronizados && <li><strong>Origen:</strong> sincronizado desde la empresa</li>}
+                </ul>
+              </div>
+            )}
+
+            <div className="admin-section">
+              <h4><FaFileInvoice /> Facturas y pagos</h4>
+              {facturasDe(row).length === 0 ? (
+                <p className="list-sub">No hay facturas registradas para este afiliado.</p>
+              ) : (
+                <ul className="admin-list">
+                  {facturasDe(row).map((r) => {
+                    const comprobante = r.factura?.comprobante
+                    const href = typeof comprobante === 'string' && (comprobante.startsWith('data:') || /^https?:\/\//.test(comprobante)) ? comprobante : ''
+                    const concepto = typeof r.factura?.concepto === 'object'
+                      ? (r.factura.concepto[lang] || r.factura.concepto.es || '')
+                      : (r.factura?.concepto || '')
+                    return (
+                      <li key={r.facturaId} style={{ padding: '8px 0', borderBottom: '1px solid var(--border)' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+                          <div>
+                            <strong>{r.factura?.numero || r.facturaId}</strong><br />
+                            <small>{formatDate(r.factura?.fecha, lang)} · {concepto || '—'} · {CURRENCY}{Number(r.factura?.monto || 0).toFixed(2)}</small>
+                          </div>
+                          <div className="member-actions">
+                            <InvoiceBadge estado={r.factura?.estado} />
+                            {href && (
+                              <AttachmentButtons value={comprobante} label="Ver comprobante" fallbackName="comprobante" />
+                            )}
+                            {r.factura?.estado !== 'completada' && (
+                              <button className="btn btn-outline btn-sm" onClick={() => validateFactura(r)} disabled={busy === r.uid}>
+                                <FaCheck /> Validar
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      </li>
+                    )
+                  })}
+                </ul>
+              )}
+
+              <div className="field-row" style={{ marginTop: '12px' }}>
+                <label className="field-label">
+                  <span>Concepto de la nueva factura</span>
+                  <input
+                    className="input"
+                    value={invoiceForm.concepto}
+                    onChange={(e) => setInvoiceForm((f) => ({ ...f, concepto: e.target.value }))}
+                    placeholder="Ej. Afiliación corporativa 2026"
+                  />
+                </label>
+                <label className="field-label">
+                  <span>Monto</span>
+                  <input
+                    className="input"
+                    type="number"
+                    min="0"
+                    value={invoiceForm.monto}
+                    onChange={(e) => setInvoiceForm((f) => ({ ...f, monto: e.target.value }))}
+                  />
+                </label>
+                <label className="field-label">
+                  <span>Método de pago</span>
+                  <select
+                    className="input"
+                    value={invoiceForm.metodo}
+                    onChange={(e) => setInvoiceForm((f) => ({ ...f, metodo: e.target.value }))}
+                  >
+                    <option value="transfer">Transferencia</option>
+                    <option value="cash">Efectivo</option>
+                    <option value="mobile">Pago móvil</option>
+                    <option value="card">Tarjeta</option>
+                  </select>
+                </label>
+              </div>
+              {invoiceMsg && <p className="form-success">{invoiceMsg}</p>}
+              <button className="btn btn-outline btn-sm" style={{ marginTop: '10px' }} onClick={() => emitFactura(row)} disabled={busy === row.uid}>
+                <FaFileInvoice /> Emitir factura
+              </button>
+            </div>
 
             <div className="admin-section">
               <h4>Registro</h4>
@@ -527,6 +828,71 @@ export default function AdminMembers() {
               </div>
             </div>
           </div>
+          </section>
+        </div>
+      )}
+
+      {employeeDetail && (
+        <div className="qr-modal-backdrop admin-review-backdrop" onClick={() => setEmployeeDetail(null)}>
+          <section className="panel admin-detail" onClick={(e) => e.stopPropagation()}>
+            <div className="admin-detail-head">
+              <h3>Ver — {employeeDetail.nombres} {employeeDetail.apellidos}</h3>
+              <button className="btn-icon" onClick={() => setEmployeeDetail(null)} aria-label={t('admin.close')}>
+                <FaXmark />
+              </button>
+            </div>
+            <div className="admin-grid">
+              <div className="admin-section">
+                <h4>Datos del empleado</h4>
+                <ul className="admin-list">
+                  <li><strong>Cédula / DNI:</strong> {employeeDetail.dni || t('admin.notProvided')}</li>
+                  <li><strong>Nombres:</strong> {employeeDetail.nombres || t('admin.notProvided')}</li>
+                  <li><strong>Apellidos:</strong> {employeeDetail.apellidos || t('admin.notProvided')}</li>
+                  <li><strong>Correo:</strong> {employeeDetail.email || t('admin.notProvided')}</li>
+                  <li><strong>Cargo:</strong> {employeeDetail.cargo || t('admin.notProvided')}</li>
+                  <li><strong>Área laboral:</strong> {employeeDetail.areaLaboral || t('admin.notProvided')}</li>
+                  <li><strong>{t('admin.memberSince')}:</strong> {formatDate(employeeDetail.fechaRegistro, lang)}</li>
+                </ul>
+              </div>
+              <div className="admin-section">
+                <h4>Datos de la empresa / facturación (sincronizados)</h4>
+                <ul className="admin-list">
+                  {BILLING_FIELDS.map(([key, label]) => (
+                    <li key={key}><strong>{label}:</strong> {employeeDetail[key] || t('admin.notProvided')}</li>
+                  ))}
+                  {employeeDetail.sincronizadoFecha && (
+                    <li><strong>Última sincronización:</strong> {formatDate(employeeDetail.sincronizadoFecha, lang)}</li>
+                  )}
+                </ul>
+              </div>
+              <div className="admin-section">
+                <h4><FaFileInvoice /> Facturas del empleado</h4>
+                {employeeFacturas(employeeDetail).length === 0 ? (
+                  <p className="list-sub">No hay facturas registradas para este empleado.</p>
+                ) : (
+                  <ul className="admin-list">
+                    {employeeFacturas(employeeDetail).map((r) => (
+                      <li key={r.facturaId} style={{ padding: '8px 0', borderBottom: '1px solid var(--border)' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+                          <div>
+                            <strong>{r.factura?.numero || r.facturaId}</strong><br />
+                            <small>{formatDate(r.factura?.fecha, lang)} · {CURRENCY}{Number(r.factura?.monto || 0).toFixed(2)}</small>
+                          </div>
+                          <div className="member-actions">
+                            <InvoiceBadge estado={r.factura?.estado} />
+                            {r.factura?.estado !== 'completada' && (
+                              <button className="btn btn-outline btn-sm" onClick={() => validateFactura(r)} disabled={busy === r.uid}>
+                                <FaCheck /> Validar
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </div>
           </section>
         </div>
       )}

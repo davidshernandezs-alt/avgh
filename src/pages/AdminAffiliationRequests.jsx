@@ -20,6 +20,7 @@ import {
   rejectAffiliationRequest
 } from '../data/useData'
 import { formatDate } from '../components/ActivityCard'
+import AttachmentButtons from '../components/AttachmentButtons'
 import { CURRENCY } from '../config'
 
 const INDIVIDUAL_FIELDS = [
@@ -361,15 +362,11 @@ export default function AdminAffiliationRequests() {
                       <td><StatusBadge estado={item.estado} /></td>
                       <td>
                         {proof ? (
-                          <a
-                            href={proof}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="receipt-ok"
-                            title="Ver comprobante"
-                          >
-                            ✓
-                          </a>
+                          <AttachmentButtons
+                            value={item.pagoFile || item.factura?.comprobante}
+                            label="Ver"
+                            fallbackName="comprobante de pago"
+                          />
                         ) : (
                           <span className="receipt-no">—</span>
                         )}
@@ -431,9 +428,7 @@ export default function AdminAffiliationRequests() {
                         <>
                           {pdf ? <FaFilePdf /> : <FaImage />}
                           <span>{fileName(value)}</span>
-                          <a className="btn btn-outline btn-sm" href={url} target="_blank" rel="noopener noreferrer">
-                            Ver archivo
-                          </a>
+                          <AttachmentButtons value={value} label="Ver" fallbackName={label} />
                         </>
                       ) : (
                         <span className="list-sub">No cargado</span>

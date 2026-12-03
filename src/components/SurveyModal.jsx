@@ -1,12 +1,15 @@
 import { useState } from 'react'
 import { FaXmark, FaCircleCheck } from 'react-icons/fa6'
 import { useLang } from '../i18n'
-import { submitSurvey } from '../data/useData'
+import { submitSurvey, useSurveyConfig } from '../data/useData'
 import { SURVEY_QUESTIONS, SURVEY_OPEN_QUESTIONS, surveyIntro } from '../data/survey'
 import { localize } from '../utils/localized'
 
 export default function SurveyModal({ user, profile, insc, act, onDone, onClose }) {
   const { t, lang } = useLang()
+  const surveyConfig = useSurveyConfig(insc?.actividadId)
+  const questions = surveyConfig?.questions || SURVEY_QUESTIONS
+  const openQuestions = surveyConfig?.openQuestions || SURVEY_OPEN_QUESTIONS
   const titulo = localize(act?.titulo, lang) || insc?.actividadTitulo || ''
   const [respuestas, setRespuestas] = useState({})
   const [comentarios, setComentarios] = useState({})
@@ -20,7 +23,7 @@ export default function SurveyModal({ user, profile, insc, act, onDone, onClose 
 
   const handleSubmit = async (e) => {
     e.preventDefault()
-    const faltan = SURVEY_QUESTIONS.filter((q) => !respuestas[q.id])
+    const faltan = questions.filter((q) => !respuestas[q.id])
     if (faltan.length) {
       setError(`Responde todas las preguntas (faltan ${faltan.length}).`)
       return
@@ -59,9 +62,9 @@ export default function SurveyModal({ user, profile, insc, act, onDone, onClose 
             <p className="auth-hint">Comparte tu experiencia. Al responder la encuesta podrás ver y descargar el certificado de la actividad.</p>
           </div>
 
-          {SURVEY_QUESTIONS.map((q, idx) => (
+          {questions.map((q, idx) => (
             <div className="survey-question" key={q.id}>
-              {q.section && q.section !== SURVEY_QUESTIONS[idx - 1]?.section && (
+              {q.section && q.section !== questions[idx - 1]?.section && (
                 <h4 className="survey-section">{q.section}</h4>
               )}
               <p className="survey-qtext"><span>{idx + 1}.</span> {q.text}</p>
@@ -84,7 +87,7 @@ export default function SurveyModal({ user, profile, insc, act, onDone, onClose 
             </div>
           ))}
 
-          {SURVEY_OPEN_QUESTIONS.map((q) => (
+          {openQuestions.map((q) => (
             <div className="survey-question" key={q.id}>
               <p className="survey-qtext">{q.text}</p>
               <textarea

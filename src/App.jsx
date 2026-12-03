@@ -8,6 +8,7 @@ import Header from './components/Header'
 import Footer from './components/Footer'
 import PwaInstallBanner from './components/PwaInstallBanner'
 import { OnboardingModal } from './components/OnboardingModal'
+import ReceiptViewer from './components/ReceiptViewer'
 import Home from './pages/Home'
 import Catalog from './pages/Catalog'
 import ActivityDetail from './pages/ActivityDetail'
@@ -89,6 +90,7 @@ function AppInner() {
     <div className="app-shell">
       <Header />
       <OnboardingModal />
+      <ReceiptViewer />
       <main className="main">
         <Routes>
           <Route path="/" element={<Home />} />
