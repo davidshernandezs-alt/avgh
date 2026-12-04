@@ -1190,6 +1190,33 @@ function InscribedTab() {
     return a ? localize(a.titulo, lang) : id
   }
 
+  const toggleInscriptionAttendance = async (r, day = null) => {
+    try {
+      const act = actividades.find((a) => a.id === r.actividadId)
+      const fechas = Array.isArray(act?.fechas) ? act.fechas : []
+      const isMulti = fechas.length > 0
+      window.__avghAttendanceUpdateUntil = Date.now() + 2500
+      if (isMulti && day) {
+        const dias = { ...(r.asistenciaDias || {}) }
+        const nuevo = !dias[day]
+        const cualquierDia = Object.values({ ...dias, [day]: nuevo }).some(Boolean)
+        await update(ref(db, `${DB_ROOT}/inscripciones/${r.uid}/${r.actividadId}`), {
+          [`asistenciaDias/${day}`]: nuevo,
+          presente: cualquierDia,
+          fechaAsistencia: nuevo ? Date.now() : (r.fechaAsistencia || null)
+        })
+      } else {
+        const nuevo = !r.presente
+        await update(ref(db, `${DB_ROOT}/inscripciones/${r.uid}/${r.actividadId}`), {
+          presente: nuevo,
+          fechaAsistencia: nuevo ? Date.now() : (r.fechaAsistencia || null)
+        })
+      }
+    } catch (e) {
+      console.error(e)
+    }
+  }
+
   const rowKey = (r) => `${r.uid}__${r.actividadId}`
   const selectedRows = filtered.filter((r) => selected[rowKey(r)])
   const allSelected = filtered.length > 0 && selectedRows.length === filtered.length
@@ -1563,9 +1590,46 @@ function InscribedTab() {
                     <td>{actTitle(r.actividadId)}</td>
                     <td><PagoBadge row={r} /></td>
                     <td>
-                      <span className={`badge badge-${isPresent ? 'Confirmada' : 'pendiente'}`}>
-                        {isPresent ? '✅ Presente' : '⏳ Por llegar'}
-                      </span>
+                      {(() => {
+                        const act = actividades.find((a) => a.id === r.actividadId)
+                        const fechas = Array.isArray(act?.fechas) ? act.fechas : []
+                        const isMulti = fechas.length > 0
+                        return (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', minWidth: '140px' }}>
+                            {isMulti ? (
+                              fechas.map((d) => {
+                                const done = r.asistenciaDias?.[d] === true
+                                return (
+                                  <button
+                                    key={d}
+                                    type="button"
+                                    className={`btn btn-sm ${done ? 'btn-primary' : 'btn-outline'}`}
+                                    style={{ padding: '2px 6px', fontSize: '11px', justifyContent: 'flex-start' }}
+                                    onClick={() => toggleInscriptionAttendance(r, d)}
+                                    title={done ? 'Desmarcar asistencia' : 'Marcar asistencia'}
+                                  >
+                                    {done ? '✅' : '⬜'} {formatDate(d, lang)}
+                                  </button>
+                                )
+                              })
+                            ) : (
+                              <button
+                                type="button"
+                                className={`btn btn-sm ${isPresent ? 'btn-primary' : 'btn-outline'}`}
+                                style={{ padding: '4px 8px', fontSize: '12px' }}
+                                onClick={() => toggleInscriptionAttendance(r)}
+                              >
+                                {isPresent ? '✅ Presente' : '⏳ Por llegar'}
+                              </button>
+                            )}
+                            {r.codigoAsistenciaOnline && (
+                              <span style={{ fontSize: '11px', color: 'var(--navy, #001a54)' }}>
+                                <strong>Código:</strong> {r.codigoAsistenciaOnline}
+                              </span>
+                            )}
+                          </div>
+                        )
+                      })()}
                     </td>
                     <td>
                       <div className="member-actions" style={{ flexWrap: 'nowrap', gap: '4px' }}>
