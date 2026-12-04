@@ -263,19 +263,7 @@ export default function ActivityDetail() {
             </div>
           )}
 
-          {Array.isArray(item.material) && item.material.length > 0 && (
-            <div className="detail-block">
-              <h4 className="detail-block-title"><FaFilePdf /> Material de apoyo</h4>
-              <ul className="detail-content-list">
-                {item.material.map((m, i) => (
-                  <li key={i}>
-                    <strong>{m.nombre || 'Material'}</strong>{' '}
-                    <AttachmentButtons value={m} label="Ver" fallbackName={m.nombre || 'material'} />
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
+
 
           {(item.facilitadores || item.instructor) && (
             <div className="detail-block">

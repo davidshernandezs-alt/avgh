@@ -16,7 +16,8 @@ import {
   FaAward,
   FaCircleCheck,
   FaLock,
-  FaPowerOff
+  FaPowerOff,
+  FaTriangleExclamation
 } from 'react-icons/fa6'
 import { useLang } from '../i18n'
 import { useAuth } from '../auth/AuthContext'
@@ -24,6 +25,8 @@ import { useMyInscriptions, useMyFacturas, useActivities, useUserCertificates, u
 import SurveyModal from '../components/SurveyModal'
 import UserQuestions from '../components/UserQuestions'
 import { formatDate } from '../components/ActivityCard'
+import AttachmentButtons from '../components/AttachmentButtons'
+import { getMissingProfileFields } from '../utils/profileCompletion'
 import { CURRENCY } from '../config'
 import { fileToStorable } from '../utils/files'
 import { getReceipt, isPdfUrl, viewReceipt, downloadReceipt } from '../utils/receiptFile'
@@ -299,6 +302,7 @@ export default function Profile() {
   const mostrarBloqueEmpresa = profile?.tipoPersona === 'juridico' || esAfiliadoCorporativo
   const empresaNombre = profile?.nombreEmpresa || profile?.empresa || ''
   const esAfiliadoActivo = profile?.afiliado === true && !profile?.bloqueado
+  const missingProfileFields = getMissingProfileFields(profile)
   const asambleasActivas = actividades.filter((a) => {
     if (a.tipo !== 'asamblea') return false
     const ts = a.fechaInicio ? Number(a.fechaInicio) : null
@@ -417,6 +421,27 @@ export default function Profile() {
             ))}
           </ul>
         </section>
+      )}
+
+      {missingProfileFields.length > 0 && (
+        <div style={{ marginBottom: '16px', padding: '14px 16px', border: '1px solid #f59e0b', borderLeft: '4px solid #f59e0b', borderRadius: '12px', background: '#fffbeb', display: 'flex', gap: '12px', alignItems: 'flex-start', justifyContent: 'space-between', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', gap: '10px', alignItems: 'flex-start', flex: 1, minWidth: '240px' }}>
+            <FaTriangleExclamation style={{ color: '#d97706', marginTop: '2px', flexShrink: 0 }} />
+            <div>
+              <strong style={{ display: 'block', color: '#92400e', marginBottom: '4px' }}>Tu perfil está incompleto</strong>
+              <span style={{ color: '#92400e', fontSize: '14px', lineHeight: 1.4 }}>
+                Actualiza tus datos para continuar sin inconvenientes.
+                {' '}Te falta: {missingProfileFields.slice(0, 3).join(', ')}
+                {missingProfileFields.length > 3 ? ` y ${missingProfileFields.length - 3} más.` : '.'}
+              </span>
+            </div>
+          </div>
+          {!editing && (
+            <button className="btn btn-primary btn-sm" onClick={startEdit}>
+              Actualizar datos
+            </button>
+          )}
+        </div>
       )}
 
       {/* Datos personales */}
@@ -689,6 +714,16 @@ export default function Profile() {
               const inscFactura = facturas.find((f) => f.actividadId === ins.actividadId)
               const isPaid = ['completada', 'aprobada'].includes(inscFactura?.estado) || (Number(ins.monto) === 0 && isConfirmed)
               const canShowQr = isConfirmed && isPaid
+              const act = actividades.find((a) => a.id === ins.actividadId)
+              const modalidadRaw = String(
+                act?.modalidad && typeof act.modalidad === 'object'
+                  ? (act.modalidad.es || act.modalidad.en || '')
+                  : (act?.modalidad || '')
+              ).toLowerCase()
+              const isOnline = ['online', 'virtual', 'en línea', 'en linea'].some((x) => modalidadRaw.includes(x))
+              const attended = ins.presente === true || !!ins.fechaAsistencia
+              const canSeeMaterial = isOnline ? isConfirmed : (isConfirmed && attended)
+              const materiales = Array.isArray(act?.material) ? act.material : []
               return (
                 <li key={ins.actividadId} className="list-item flex-wrap">
                   <div className="list-main">
@@ -705,6 +740,28 @@ export default function Profile() {
                       <span className="list-sub" style={{ color: 'var(--warn)', fontWeight: 600, marginTop: '4px', display: 'block' }}>
                         ⚠️ {t('profile.invoiceReminder')}
                       </span>
+                    )}
+                    {canSeeMaterial && (
+                      <div style={{ marginTop: '10px', padding: '10px 12px', border: '1px solid rgba(0,26,84,.12)', borderRadius: '10px', background: '#f8fafc', width: '100%' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginBottom: materiales.length > 0 ? '8px' : 0 }}>
+                          <strong style={{ fontSize: '13px', color: 'var(--navy, #001a54)' }}>Material de apoyo</strong>
+                          <span style={{ fontSize: '12px', fontWeight: 700, color: materiales.length > 0 ? 'var(--green, #1a7f37)' : 'var(--muted, #667085)' }}>
+                            {materiales.length > 0 ? 'Disponible' : 'No disponible'}
+                          </span>
+                        </div>
+                        {materiales.length > 0 && (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                            {materiales.map((m, i) => (
+                              <div key={i} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', padding: '8px 10px', background: '#fff', border: '1px solid rgba(0,26,84,.08)', borderRadius: '8px' }}>
+                                <span style={{ fontSize: '13px', color: '#334155', lineHeight: 1.4, flex: 1, wordBreak: 'break-word' }}>{m.nombre || 'Material'}</span>
+                                <div style={{ flexShrink: 0 }}>
+                                  <AttachmentButtons value={m} label="Ver" fallbackName={m.nombre || 'material'} />
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
                     )}
                   </div>
                   <div className="profile-insc-actions">

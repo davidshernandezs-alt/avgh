@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { FaArrowRight, FaEnvelope, FaUser, FaPhone, FaCircleCheck, FaUserShield, FaIdCard } from 'react-icons/fa6'
+import { FaArrowRight, FaEnvelope, FaUser, FaPhone, FaCircleCheck, FaUserShield, FaIdCard, FaTriangleExclamation } from 'react-icons/fa6'
 import { useLang } from '../i18n'
 import { useAuth } from '../auth/AuthContext'
 import PasswordInput from '../components/PasswordInput'
 import IdDocumentInput from '../components/IdDocumentInput'
 import { normalizeDocument } from '../utils/idDocument'
+import { getMissingProfileFields } from '../utils/profileCompletion'
 import Carousel from '../components/Carousel'
 import NewsFeed from '../components/NewsFeed'
 import { SITE_NAME } from '../config'
@@ -538,9 +539,16 @@ function AuthSection() {
 export default function Home() {
   const { t } = useLang()
   const { user, profile } = useAuth()
+  const navigate = useNavigate()
+  const missingProfileFields = user ? getMissingProfileFields(profile) : []
 
   const scrollToAuth = () => {
     document.getElementById('auth')?.scrollIntoView({ behavior: 'smooth' })
+  }
+
+  const goCompleteProfile = () => {
+    navigate('/perfil')
+    window.setTimeout(() => window.dispatchEvent(new Event('avgh:profile-edit')), 200)
   }
 
   return (
@@ -554,6 +562,21 @@ export default function Home() {
         )}
         <p className="hero-subtitle">{t('home.heroSubtitle')}</p>
       </section>
+
+      {user && missingProfileFields.length > 0 && (
+        <div style={{ maxWidth: '980px', margin: '0 auto 16px', padding: '0 16px' }}>
+          <div style={{ padding: '12px 14px', border: '1px solid #fde68a', borderLeft: '4px solid #f59e0b', borderRadius: '12px', background: '#fffbeb', display: 'flex', gap: '10px', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flex: 1, minWidth: '220px' }}>
+              <FaTriangleExclamation style={{ color: '#d97706', flexShrink: 0 }} />
+              <span style={{ color: '#92400e', fontSize: '14px', lineHeight: 1.4 }}>
+                Tu perfil está incompleto. Te falta: {missingProfileFields.slice(0, 2).join(', ')}
+                {missingProfileFields.length > 2 ? ` y ${missingProfileFields.length - 2} más` : ''}.
+              </span>
+            </div>
+            <button className="btn btn-primary btn-sm" onClick={goCompleteProfile}>Actualizar datos</button>
+          </div>
+        </div>
+      )}
 
       <section className="auth-wrap" id="auth">
         <AuthSection />

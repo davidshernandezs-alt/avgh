@@ -6,6 +6,7 @@ import { formatDate } from '../components/ActivityCard'
 import { useAuth } from '../auth/AuthContext'
 import { saveUserCertificate, deleteUserCertificate, useCertificateTemplate } from '../data/useData'
 import { downloadCertificatePDF } from '../utils/certificatePdf'
+import { normalizeDocument } from '../utils/idDocument'
 import firma1Url from '../assets/firma-nombre-1.png'
 import firma2Url from '../assets/firma-nombre-2.png'
 import afiliadoLogo1Url from '../assets/afiliado-logo-1.png'
@@ -108,9 +109,11 @@ export default function CertificateModal({ user, insc, act, mode = 'admin', save
   const titulo = localize(activity?.titulo, lang) || 'Curso / Taller / Evento'
   const nombreAct = `${user?.nombres || ''} ${user?.apellidos || ''}`.trim()
   const nombreCompleto = user?.tipoPersona === 'juridico' ? user?.nombreEmpresa || nombreAct : nombreAct || user?.email || ''
-  const cedulaParticipante = user?.tipoPersona === 'juridico'
+  const cedulaRaw = user?.tipoPersona === 'juridico'
     ? (user?.rif || user?.cedula || user?.dni || '')
     : (user?.cedula || user?.dni || user?.rif || '')
+  const docType = user?.tipoDocumento || profile?.tipoDocumento || (user?.tipoPersona === 'juridico' ? 'J' : 'V')
+  const cedulaParticipante = cedulaRaw ? normalizeDocument(cedulaRaw, docType) : ''
 
   const fromActivity = {
     nombre: nombreCompleto,
