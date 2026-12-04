@@ -352,6 +352,11 @@ export function useAllInscripciones() {
                 factura: data?.facturaId ? facturas[uid]?.[data.facturaId] || null : null,
                 user: { ...(data?.user || {}), ...(perfil || {}) },
                 presente: data?.presente === true,
+                fechaAsistencia: data?.fechaAsistencia || null,
+                asistenciaDias: data?.asistenciaDias || {},
+                codigoAsistenciaOnline: data?.codigoAsistenciaOnline || '',
+                listaEspera: data?.listaEspera === true,
+                encuestaCompletada: data?.encuestaCompletada === true,
                 tipoAsistente: data?.tipoAsistente || 'regular'
               })
             })

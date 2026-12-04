@@ -51,7 +51,7 @@ export default function ScanToast() {
     return () => {
       window.removeEventListener(EVENT, onScan)
       delete window.__avghShowArrival
-      off(r, 'value', unsub)
+      unsub?.()
     }
   }, [])
 

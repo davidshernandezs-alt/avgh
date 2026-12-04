@@ -20,6 +20,7 @@ import { useActivities, useAllUsers, useAllInscripciones, useAllFacturas, create
 import { SURVEY_QUESTIONS } from '../data/survey'
 import { localize } from '../utils/localized'
 import { formatDate } from '../components/ActivityCard'
+import { playBeep } from '../utils/beep'
 import { CURRENCY } from '../config'
 import CertificateModal, { LinesEditor } from '../components/CertificateModal'
 import AdminAnalytics from '../components/AdminAnalytics'
@@ -315,13 +316,14 @@ export default function AdminDashboard() {
     for (let i = 1; i <= maxSeats; i++) {
       const ins = courseInscripciones[i - 1]
       let status = 'free' // gris por defecto
-      if (ins && ins.presente === true) {
+      const dayPresent = diaAsistencia ? ins?.asistenciaDias?.[diaAsistencia] === true : ins?.presente === true
+      if (ins && dayPresent) {
         status = 'validated' // verde al marcar asistencia o escanear QR
       }
       list.push({ id: i, status, ins })
     }
     return list
-  }, [maxSeats, courseInscripciones])
+  }, [maxSeats, courseInscripciones, diaAsistencia])
 
   const stats = useMemo(() => {
     let validated = 0
@@ -468,18 +470,26 @@ export default function AdminDashboard() {
   const toggleAttendance = async (insc) => {
     if (!insc) return
     try {
-      const dias = { ...(insc.asistenciaDias || {}) }
-      const nuevo = !dias[diaAsistencia]
-      if (diaAsistencia) dias[diaAsistencia] = nuevo
-      const cualquierDia = Object.values(dias).some(Boolean)
       window.__avghAttendanceUpdateUntil = Date.now() + 2500
-      await update(ref(db, `${DB_ROOT}/inscripciones/${insc.uid}/${insc.actividadId}`), {
-        ...(diaAsistencia ? { [`asistenciaDias/${diaAsistencia}`]: nuevo } : {}),
-        presente: cualquierDia,
-        fechaAsistencia: nuevo ? Date.now() : (insc.fechaAsistencia || null)
-      })
-    } catch {
-      /* ignore */
+      if (diaAsistencia) {
+        const dias = { ...(insc.asistenciaDias || {}) }
+        const nuevo = !dias[diaAsistencia]
+        const cualquierDia = Object.values({ ...dias, [diaAsistencia]: nuevo }).some(Boolean)
+        await update(ref(db, `${DB_ROOT}/inscripciones/${insc.uid}/${insc.actividadId}`), {
+          [`asistenciaDias/${diaAsistencia}`]: nuevo,
+          presente: cualquierDia,
+          fechaAsistencia: nuevo ? Date.now() : (insc.fechaAsistencia || null)
+        })
+      } else {
+        const nuevo = !insc.presente
+        await update(ref(db, `${DB_ROOT}/inscripciones/${insc.uid}/${insc.actividadId}`), {
+          presente: nuevo,
+          fechaAsistencia: nuevo ? Date.now() : (insc.fechaAsistencia || null)
+        })
+      }
+      playBeep()
+    } catch (err) {
+      console.error('Error toggling attendance', err)
     }
   }
 
@@ -682,16 +692,26 @@ export default function AdminDashboard() {
                             <FaCheck /> Confirmar (pasa a lista)
                           </button>
                         )}
-                        <span className={`badge badge-${isPresent ? 'Confirmada' : 'pendiente'}`}>
-                          {ins.listaEspera === true ? '📋 Lista de espera' : isPresent ? '✅ Presente (En Sala)' : '⏳ Pendiente de Llegada'}
-                        </span>
-                        <button
-                          type="button"
-                          className={`btn btn-sm ${isPresent ? 'btn-outline' : 'btn-primary'}`}
-                          onClick={() => toggleAttendance(ins)}
-                        >
-                          {isPresent ? <><FaXmark /> Marcar Ausente</> : <><FaCheck /> Marcar Asistencia</>}
-                        </button>
+                        {(() => {
+                          const dayDone = diaAsistencia ? ins.asistenciaDias?.[diaAsistencia] === true : isPresent
+                          return (
+                            <span className={`badge badge-${dayDone ? 'Confirmada' : 'pendiente'}`}>
+                              {ins.listaEspera === true ? '📋 Lista de espera' : dayDone ? '✅ Presente (En Sala)' : '⏳ Pendiente de Llegada'}
+                            </span>
+                          )
+                        })()}
+                        {(() => {
+                          const dayDone = diaAsistencia ? ins.asistenciaDias?.[diaAsistencia] === true : isPresent
+                          return (
+                            <button
+                              type="button"
+                              className={`btn btn-sm ${dayDone ? 'btn-outline' : 'btn-primary'}`}
+                              onClick={() => toggleAttendance(ins)}
+                            >
+                              {dayDone ? <><FaXmark /> {diasEvento.length > 1 ? 'Desmarcar día' : 'Marcar Ausente'}</> : <><FaCheck /> {diasEvento.length > 1 ? 'Marcar día' : 'Marcar Asistencia'}</>}
+                            </button>
+                          )
+                        })()}
                       </div>
                     </li>
                   )

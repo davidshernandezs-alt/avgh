@@ -7,7 +7,7 @@ import { localize } from '../utils/localized'
 import { formatDate } from '../components/ActivityCard'
 import { useBankConfig, useActivities } from '../data/useData'
 import { cameraSupport } from '../utils/permissions'
-import { notifyScan } from '../components/ScanToast'
+import ScanToast, { notifyScan } from '../components/ScanToast'
 
 export default function AdminQRValidation() {
   const { t, lang } = useLang()
@@ -432,6 +432,7 @@ export default function AdminQRValidation() {
 
   return (
     <section className="panel">
+      <ScanToast />
       <div className="panel-head" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
           <FaQrcode />

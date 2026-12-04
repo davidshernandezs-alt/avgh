@@ -50,6 +50,7 @@ import {
   createInscription
 } from '../data/useData'
 import { formatDate } from '../components/ActivityCard'
+import { playBeep } from '../utils/beep'
 import { localize } from '../utils/localized'
 import { fileToStorable } from '../utils/files'
 import { CURRENCY } from '../config'
@@ -1060,9 +1061,9 @@ function useAdminNotifications() {
     })
 
     return () => {
-      off(usersRef, 'value', unsubUsers)
-      off(inscRef, 'value', unsubInsc)
-      off(affRef, 'value', unsubAff)
+      unsubUsers?.()
+      unsubInsc?.()
+      unsubAff?.()
     }
   }, [])
 
@@ -1212,6 +1213,7 @@ function InscribedTab() {
           fechaAsistencia: nuevo ? Date.now() : (r.fechaAsistencia || null)
         })
       }
+      playBeep()
     } catch (e) {
       console.error(e)
     }
