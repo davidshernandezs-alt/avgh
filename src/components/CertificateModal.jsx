@@ -108,10 +108,8 @@ export default function CertificateModal({ user, insc, act, mode = 'admin', save
   const activity = act || insc || {}
   const titulo = localize(activity?.titulo, lang) || 'Curso / Taller / Evento'
   const nombreAct = `${user?.nombres || ''} ${user?.apellidos || ''}`.trim()
-  const nombreCompleto = user?.tipoPersona === 'juridico' ? user?.nombreEmpresa || nombreAct : nombreAct || user?.email || ''
-  const cedulaRaw = user?.tipoPersona === 'juridico'
-    ? (user?.rif || user?.cedula || user?.dni || '')
-    : (user?.cedula || user?.dni || user?.rif || '')
+  const nombreCompleto = nombreAct || user?.email || ''
+  const cedulaRaw = user?.cedula || user?.dni || user?.rif || ''
   const docType = user?.tipoDocumento || profile?.tipoDocumento || (user?.tipoPersona === 'juridico' ? 'J' : 'V')
   const cedulaParticipante = cedulaRaw ? normalizeDocument(cedulaRaw, docType) : ''
 
