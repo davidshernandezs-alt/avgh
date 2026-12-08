@@ -1,13 +1,14 @@
 import { useMemo, useState } from 'react'
 import { FaSackDollar, FaFileInvoice, FaTrash, FaCheck, FaFilePdf, FaMagnifyingGlass } from 'react-icons/fa6'
 import { useLang } from '../i18n'
-import { useAllFacturas, deleteInvoice, setInscripcionEstado, deleteInscriptionsAndInvoicesBulk } from '../data/useData'
+import { useAllFacturas, deleteInvoice, setInscripcionEstado, deleteInscriptionsAndInvoicesBulk, useAllInscripciones, useAllUsers, useActivities, useAllCompaniesEmployees } from '../data/useData'
 import { ref, update } from 'firebase/database'
 import { db, DB_ROOT } from '../firebase'
 import { formatDate } from '../components/ActivityCard'
 import { localize } from '../utils/localized'
 import { CURRENCY } from '../config'
 import { getReceipt, isPdfReceipt, viewReceipt, downloadReceipt } from '../utils/receiptFile'
+import { downloadFiscalDataPDF } from '../utils/fiscalPdf'
 
 const paymentLabels = {
   transfer: 'insc.payment.transfer',
@@ -70,6 +71,10 @@ function FacturaBadge({ estado }) {
 export default function AdminPayments() {
   const { t, lang } = useLang()
   const { rows, loading, error } = useAllFacturas()
+  const { rows: allInsc } = useAllInscripciones()
+  const { items: users } = useAllUsers()
+  const { items: actividades } = useActivities()
+  const { employees: allEmployees } = useAllCompaniesEmployees()
   const [week, setWeek] = useState('all')
   const [month, setMonth] = useState('all')
   const [onlyWithReceipt, setOnlyWithReceipt] = useState(false)
@@ -77,6 +82,37 @@ export default function AdminPayments() {
   const [selected, setSelected] = useState({})
   const [deleting, setDeleting] = useState(false)
   const [bulkMsg, setBulkMsg] = useState('')
+
+  const exportFiscal = (r) => {
+    const person = users.find((u) => u.uid === r.uid) || r.user || {}
+    const act = actividades.find((a) => a.id === r.actividadId)
+    const actName = act ? (localize(act.titulo, lang) || r.actividadId) : (r.factura?.concepto?.[lang] || r.factura?.concepto || '')
+    const isCompany = person?.tipoPersona === 'juridico' || person?.tipoAfiliacion === 'corporativo'
+    const companyName = (person?.nombreEmpresa || person?.empresa || '').toLowerCase().trim()
+    const companyEmployees = isCompany
+      ? allEmployees.filter((e) => {
+          const empCompany = (e.empresaNombre || '').toLowerCase().trim()
+          return companyName && empCompany && empCompany === companyName
+        })
+      : []
+    const empDnis = new Set(companyEmployees.map((e) => String(e.dni || '').replace(/\D/g, '')))
+    const employeeInscriptions = isCompany
+      ? allInsc
+          .filter((i) => empDnis.has(String(i.user?.dni || i.user?.cedula || '').replace(/\D/g, '')))
+          .map((i) => {
+            const a = actividades.find((x) => x.id === i.actividadId)
+            return { ...i, actividadNombre: a ? localize(a.titulo, lang) : i.actividadId }
+          })
+      : []
+    downloadFiscalDataPDF({
+      person,
+      factura: r.factura,
+      inscripcion: r.actividadId ? { actividadId: r.actividadId, estado: r.estado || r.factura?.estado } : null,
+      actividad: actName,
+      employees: companyEmployees,
+      employeeInscriptions
+    })
+  }
 
   const removeInvoice = async (uid, facturaId) => {
     if (!window.confirm('¿Eliminar esta factura definitivamente?')) return
@@ -385,14 +421,19 @@ export default function AdminPayments() {
                         )}
                       </td>
                       <td>
-                        {r.factura.estado !== 'completada' && (
-                          <button className="btn btn-outline btn-sm" onClick={() => markPaid(r)} title="Marcar pagado">
-                            <FaCheck />
+                        <div className="btn-row btn-row-sm" style={{ flexWrap: 'wrap' }}>
+                          <button className="btn btn-outline btn-sm" onClick={() => exportFiscal(r)} title="Descargar datos fiscales PDF">
+                            <FaFilePdf /> Fiscal
                           </button>
-                        )}{' '}
-                        <button className="btn btn-danger-outline btn-sm" onClick={() => removeInvoice(r.uid, r.facturaId)}>
-                          <FaTrash />
-                        </button>
+                          {r.factura.estado !== 'completada' && (
+                            <button className="btn btn-outline btn-sm" onClick={() => markPaid(r)} title="Marcar pagado">
+                              <FaCheck />
+                            </button>
+                          )}
+                          <button className="btn btn-danger-outline btn-sm" onClick={() => removeInvoice(r.uid, r.facturaId)}>
+                            <FaTrash />
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   )

@@ -9,6 +9,7 @@ import AdminEditPersonModal from '../components/AdminEditPersonModal'
 import AttachmentButtons from '../components/AttachmentButtons'
 import { parsearExcelAfiliados, importarAfiliados, descargarPlantillaAfiliados } from '../data/affiliateImport'
 import { CURRENCY } from '../config'
+import { getMissingProfileFields } from '../utils/profileCompletion'
 
 function clientName(user) {
   const full = `${user?.nombres || ''} ${user?.apellidos || ''}`.trim()
@@ -88,8 +89,13 @@ export default function AdminMembers() {
   const PAGE_SIZE = 9
 
   const members = items.filter((u) => u.rol !== 'admin')
+  const missingByUid = Object.fromEntries(members.map((u) => [u.uid, getMissingProfileFields(u)]))
+  const membersWithMissing = members.filter((u) => (missingByUid[u.uid] || []).length > 0)
   const list = members.filter((u) => {
-    const matchTipo = filter === 'all' || (u.tipoPersona || 'natural') === filter
+    const matchTipo =
+      filter === 'all' ? true :
+      filter === 'incompletos' ? (missingByUid[u.uid] || []).length > 0 :
+      (u.tipoPersona || 'natural') === filter
     const texto = `${clientName(u)} ${u.email || ''} ${u.dni || ''} ${u.codigoAfiliado || ''}`.toLowerCase()
     return matchTipo && texto.includes(search.toLowerCase())
   })
@@ -330,17 +336,29 @@ export default function AdminMembers() {
           <h3>{t('admin.membersTitle')}</h3>
         </div>
 
+        {membersWithMissing.length > 0 && (
+          <div style={{ marginBottom: '14px', padding: '12px 14px', border: '1px solid #fde68a', borderLeft: '4px solid #f59e0b', borderRadius: '10px', background: '#fffbeb', color: '#92400e' }}>
+            <strong>👋 Hay {membersWithMissing.length} afiliado(s) con datos pendientes por actualizar.</strong>
+            <div style={{ fontSize: '13px', marginTop: '4px' }}>Puedes revisar sus fichas y completar la información faltante cuando sea posible.</div>
+          </div>
+        )}
+
         <div className="radio-group filter-tipo">
-          {['all', 'natural', 'juridico'].map((f) => (
-            <label key={f} className={`radio-card ${filter === f ? 'is-selected' : ''}`}>
+          {[
+            { id: 'all', label: t('admin.membersFilter.all') },
+            { id: 'natural', label: t('admin.membersFilter.natural') },
+            { id: 'juridico', label: t('admin.membersFilter.juridico') },
+            { id: 'incompletos', label: `Faltan datos (${membersWithMissing.length})` }
+          ].map((f) => (
+            <label key={f.id} className={`radio-card ${filter === f.id ? 'is-selected' : ''}`}>
               <input
                 type="radio"
                 name="memberFilter"
-                value={f}
-                checked={filter === f}
-                onChange={() => setFilter(f)}
+                value={f.id}
+                checked={filter === f.id}
+                onChange={() => setFilter(f.id)}
               />
-              <span>{t(`admin.membersFilter.${f}`)}</span>
+              <span>{f.label}</span>
             </label>
           ))}
         </div>
@@ -398,7 +416,7 @@ export default function AdminMembers() {
             <FaFileExcel /> Descargar plantilla
           </button>
           <button className="btn btn-outline btn-sm" onClick={() => fileInputRef.current?.click()} disabled={uploading}>
-            <FaUpload /> {uploading ? 'Procesando...' : 'Cargar afiliados desde Excel'}
+            <FaUpload /> {uploading ? 'Procesando...' : 'Cargar registros desde Excel'}
           </button>
           <input
             ref={fileInputRef}
@@ -493,6 +511,9 @@ export default function AdminMembers() {
                   </div>
                   <div><span>{t('admin.memberSince')}:</span> {formatDate(u.fechaRegistro, lang)}</div>
                   {u.codigoAfiliado && <div><span>Código afiliado:</span> <strong>{u.codigoAfiliado}</strong></div>}
+                  {(missingByUid[u.uid] || []).length > 0 && (
+                    <div><span>Datos:</span> <span className="badge badge-pendiente" title={(missingByUid[u.uid] || []).join(', ')}>Faltan {(missingByUid[u.uid] || []).length} dato(s)</span></div>
+                  )}
                 </div>
 
                 <div className="member-actions">
@@ -593,6 +614,15 @@ export default function AdminMembers() {
                   </span>
                 )}
               </div>
+              {getMissingProfileFields(row).length > 0 && (
+                <div style={{ margin: '10px 0', padding: '10px 12px', border: '1px solid #fde68a', borderLeft: '4px solid #f59e0b', borderRadius: '10px', background: '#fffbeb', color: '#92400e' }}>
+                  <strong>Datos pendientes por actualizar</strong>
+                  <div style={{ fontSize: '13px', marginTop: '4px' }}>
+                    Falta completar: {getMissingProfileFields(row).join(', ')}.
+                  </div>
+                </div>
+              )}
+
               <ul className="admin-list">
                 <li><strong>{t('admin.memberStatus')}:</strong> <StatusBadge user={row} /></li>
                 <li>

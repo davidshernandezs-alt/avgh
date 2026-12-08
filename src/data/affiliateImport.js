@@ -25,12 +25,13 @@ const CANON = {
   apellidos: ['apellidos', 'apellido'],
   ci: ['cedula', 'dni', 'ci', 'documento', 'identificacion'],
   rif: ['rif'],
-  empresa: ['empresa', 'nombreempresa', 'compania', 'razonsocial'],
+  rifEmpresa: ['rif empresa', 'rifempresa', 'rif de la empresa', 'rif compania'],
+  empresa: ['empresa', 'nombreempresa', 'compania', 'empresa vinculada', 'empresavinculada'],
   correo: ['correo', 'email', 'mail'],
   telefono: ['telefono', 'celular', 'wts', 'whatsapp', 'telf'],
   cargo: ['cargo'],
   categoria: ['categoria', 'tipo', 'plan', 'tipoafiliacion'],
-  persona: ['tipopersona', 'persona', 'naturalojuridico']
+  persona: ['tipopersona', 'persona', 'naturalojuridico', 'tipo persona']
 }
 
 const findCol = (headers, terms) => {
@@ -81,6 +82,7 @@ function normalizarFila({ headers, values }) {
   const apellidos = get(CANON.apellidos)
   const dni = digits(get(CANON.ci))
   const rif = get(CANON.rif).toUpperCase()
+  const rifEmpresa = get(CANON.rifEmpresa).toUpperCase()
   const empresa = get(CANON.empresa)
   const email = primerEmail(get(CANON.correo))
   const telefono = get(CANON.telefono)
@@ -95,9 +97,11 @@ function normalizarFila({ headers, values }) {
   else if (cat.includes('corporativo') || cat.includes('juridic')) plan = 'corporativo'
   else if (cat.includes('individual')) plan = 'individual'
 
+  const personaNatural = persona.includes('natural')
   const esJuridico =
-    persona.includes('juridic') || Boolean(rif) ||
-    (cat.includes('corporativo') && Boolean(empresa))
+    !personaNatural && (
+      persona.includes('juridic') || Boolean(rif && !dni) || (cat.includes('corporativo') && Boolean(empresa) && !dni)
+    )
 
   const nombreFinal = nombresRaw || razonSocial || (esJuridico ? empresa : '')
   const empresaFinal = empresa || razonSocial || (esJuridico ? nombreFinal : '')
@@ -111,6 +115,7 @@ function normalizarFila({ headers, values }) {
     dni,
     cedula: dni,
     rif,
+    rifEmpresa,
     empresa: empresaFinal.toUpperCase(),
     nombreEmpresa: empresaFinal.toUpperCase(),
     email,
@@ -194,8 +199,27 @@ export function parsearExcelAfiliados({ arrayBuffer }) {
 
 export function descargarPlantillaAfiliados() {
   const data = [
-    { nombres: 'Juan', apellidos: 'Pérez', cedula: 'V-12345678', correo: 'juan@empresa.com', telefono: '0412-1234567', empresa: 'EMPRESA C.A.', cargo: 'Gerente', categoria: 'Afiliado Individual' },
-    { 'razon social': 'INVERSIONES EJEMPLO C.A.', rif: 'J-12345678-9', correo: 'contacto@ejemplo.com', telefono: '0212-1234567', categoria: 'Afiliado Corporativo' }
+    {
+      tipo_persona: 'Natural',
+      nombres: 'Juan',
+      apellidos: 'Pérez',
+      cedula: 'V-12345678',
+      rif: '',
+      rif_empresa: 'J-12345678-9',
+      empresa: 'INVERSIONES EJEMPLO C.A.',
+      correo: 'juan@empresa.com',
+      telefono: '0412-1234567',
+      cargo: 'Gerente',
+      categoria: 'Afiliado Corporativo'
+    },
+    {
+      tipo_persona: 'Juridico',
+      'razon social': 'INVERSIONES EJEMPLO C.A.',
+      rif: 'J-12345678-9',
+      correo: 'contacto@ejemplo.com',
+      telefono: '0212-1234567',
+      categoria: 'Afiliado Corporativo'
+    }
   ]
   const ws = XLSX.utils.json_to_sheet(data)
   const wb = XLSX.utils.book_new()
@@ -272,6 +296,59 @@ export async function importarAfiliados({ arrayBuffer, actualizarExistentes = fa
         fechaRegistro: userOld.fechaRegistro || Date.now()
       }
       await update(ref(db, `${DB_ROOT}/users/${uid}`), perfil)
+
+      // Si es un empleado natural vinculado a una empresa, crear/actualizar relación y sincronizar datos.
+      const esEmpleadoEmpresa = p.tipoPersona !== 'juridico' && (p.rifEmpresa || p.empresa)
+      if (esEmpleadoEmpresa) {
+        const usersSnap2 = await get(ref(db, `${DB_ROOT}/users`))
+        const users2 = usersSnap2.val() || {}
+        const companyEntry = Object.entries(users2).find(([, u]) =>
+          (p.rifEmpresa && String(u?.rif || '').toUpperCase() === String(p.rifEmpresa).toUpperCase()) ||
+          (p.empresa && String(u?.nombreEmpresa || u?.empresa || '').toUpperCase() === String(p.empresa).toUpperCase() && (u?.tipoPersona === 'juridico' || u?.tipoAfiliacion === 'corporativo'))
+        )
+        if (companyEntry) {
+          const [companyUid, company] = companyEntry
+          const empId = p.dni || `emp_${Date.now()}_${Math.floor(Math.random() * 10000)}`
+          const empPayload = {
+            dni: p.dni || '',
+            nombres: p.nombres || '',
+            apellidos: p.apellidos || '',
+            cargo: p.cargo || '',
+            telefono: p.telefono || '',
+            email: p.email || emailFinal,
+            rif: company.rif || p.rifEmpresa || '',
+            nombreEmpresa: company.nombreEmpresa || company.empresa || p.empresa || '',
+            direccionFiscal: company.direccionFiscal || '',
+            direccionOficina: company.direccionOficina || '',
+            telefonoEmpresa: company.telefonoEmpresa || '',
+            contactoFacturaNombre: company.contactoFacturaNombre || '',
+            contactoFacturaEmail: company.contactoFacturaEmail || '',
+            responsableNombre: company.responsableNombre || '',
+            responsableTelefono: company.responsableTelefono || '',
+            comoSeEntero: company.comoSeEntero || '',
+            fecha: Date.now(),
+            sincronizadoFecha: Date.now()
+          }
+          await update(ref(db, `${DB_ROOT}/companies/${companyUid}/employees/${empId}`), empPayload)
+          await update(ref(db, `${DB_ROOT}/users/${uid}`), {
+            empresa: company.nombreEmpresa || company.empresa || p.empresa || '',
+            nombreEmpresa: company.nombreEmpresa || company.empresa || p.empresa || '',
+            rif: company.rif || p.rifEmpresa || perfil.rif || '',
+            direccionFiscal: company.direccionFiscal || '',
+            direccionOficina: company.direccionOficina || '',
+            telefonoEmpresa: company.telefonoEmpresa || '',
+            contactoFacturaNombre: company.contactoFacturaNombre || '',
+            contactoFacturaEmail: company.contactoFacturaEmail || '',
+            responsableNombre: company.responsableNombre || '',
+            responsableTelefono: company.responsableTelefono || '',
+            comoSeEntero: company.comoSeEntero || '',
+            empresaUid: companyUid,
+            datosEmpresaSincronizados: true,
+            datosEmpresaSincronizadosFecha: Date.now()
+          })
+        }
+      }
+
       if (actualizarExistentes) actualizados.push({ ...p, uid })
       else created.push({ ...p, uid })
     } catch (e) {
