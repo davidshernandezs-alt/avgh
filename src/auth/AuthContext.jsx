@@ -331,6 +331,22 @@ export function AuthProvider({ children }) {
     const cleanDni = (dni || '').trim().replace(/\D/g, '')
     const userEmail = (email || '').trim().toLowerCase() || `cedula_${cleanDni}@avgh.local`
 
+    // Evitar duplicados: si ya existe un perfil con la misma cédula/RIF, no crear otro.
+    if (cleanDni) {
+      const usersSnap = await get(ref(db, `${DB_ROOT}/users`))
+      const users = usersSnap.val() || {}
+      const existing = Object.entries(users).find(([, u]) => {
+        const uDni = String(u?.dni || u?.cedula || '').replace(/\D/g, '')
+        const uRif = String(u?.rif || '').replace(/\D/g, '')
+        return (uDni && uDni === cleanDni) || (uRif && uRif === cleanDni)
+      })
+      if (existing) {
+        const err = new Error('Ya existe un registro con esta cédula/RIF. Inicia sesión o solicita apoyo al administrador.')
+        err.code = 'auth/duplicate-id'
+        throw err
+      }
+    }
+
     let cred
     try {
       cred = await createUserWithEmailAndPassword(currentAuth, userEmail, password)

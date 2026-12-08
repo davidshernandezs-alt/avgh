@@ -91,6 +91,23 @@ export default function AdminMembers() {
   const members = items.filter((u) => u.rol !== 'admin')
   const missingByUid = Object.fromEntries(members.map((u) => [u.uid, getMissingProfileFields(u)]))
   const membersWithMissing = members.filter((u) => (missingByUid[u.uid] || []).length > 0)
+  const duplicateGroups = (() => {
+    const map = new Map()
+    members.forEach((u) => {
+      const keys = []
+      const dni = String(u?.dni || u?.cedula || '').replace(/\D/g, '')
+      const rif = String(u?.rif || '').replace(/\D/g, '')
+      const email = String(u?.email || '').trim().toLowerCase()
+      if (dni) keys.push(`dni:${dni}`)
+      if (rif) keys.push(`rif:${rif}`)
+      if (email && !email.endsWith('@avgh.local')) keys.push(`email:${email}`)
+      keys.forEach((k) => {
+        if (!map.has(k)) map.set(k, [])
+        map.get(k).push(u)
+      })
+    })
+    return Array.from(map.entries()).filter(([, arr]) => arr.length > 1).map(([key, arr]) => ({ key, arr }))
+  })()
   const list = members.filter((u) => {
     const matchTipo =
       filter === 'all' ? true :
@@ -340,6 +357,21 @@ export default function AdminMembers() {
           <div style={{ marginBottom: '14px', padding: '12px 14px', border: '1px solid #fde68a', borderLeft: '4px solid #f59e0b', borderRadius: '10px', background: '#fffbeb', color: '#92400e' }}>
             <strong>👋 Hay {membersWithMissing.length} afiliado(s) con datos pendientes por actualizar.</strong>
             <div style={{ fontSize: '13px', marginTop: '4px' }}>Puedes revisar sus fichas y completar la información faltante cuando sea posible.</div>
+          </div>
+        )}
+
+        {duplicateGroups.length > 0 && (
+          <div style={{ marginBottom: '14px', padding: '12px 14px', border: '1px solid #fca5a5', borderLeft: '4px solid #ef4444', borderRadius: '10px', background: '#fef2f2', color: '#7f1d1d' }}>
+            <strong>⚠️ Se detectaron {duplicateGroups.length} posible(s) duplicado(s) (misma cédula/RIF/correo).</strong>
+            <div style={{ fontSize: '13px', marginTop: '4px' }}>Revisa estos registros antes de eliminar: conserva el correcto y elimina el duplicado desde “Ver/Eliminar”.</div>
+            <ul style={{ margin: '8px 0 0', paddingLeft: '18px', fontSize: '13px' }}>
+              {duplicateGroups.slice(0, 6).map((g) => (
+                <li key={g.key}>
+                  {g.key.replace('dni:', 'Cédula: ').replace('rif:', 'RIF: ').replace('email:', 'Correo: ')} — {g.arr.map((u) => clientName(u)).join(' / ')}
+                </li>
+              ))}
+              {duplicateGroups.length > 6 && <li>y {duplicateGroups.length - 6} más...</li>}
+            </ul>
           </div>
         )}
 

@@ -155,10 +155,13 @@ function AuthSection() {
       try {
         await register(body)
       } catch (err) {
+        const code = codeOf(err)
         setError(
-          codeOf(err) === 'auth-unavailable'
+          code === 'auth-unavailable'
             ? t('home.authUnavailable')
-            : authMessage(err, t) || t('home.registerError')
+            : code === 'auth/duplicate-id'
+              ? 'Ya existe un registro con esta cédula/RIF. Inicia sesión con tus datos o contacta al administrador.'
+              : authMessage(err, t) || t('home.registerError')
         )
       } finally {
         setBusy(false)
