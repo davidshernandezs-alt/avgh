@@ -228,6 +228,79 @@ export function descargarPlantillaAfiliados() {
 }
 
 // Importa afiliados (naturales y jurídicos) evitando duplicados por cédula/RIF/correo.
+// Registro manual de un usuario nuevo (no afiliado / no inscrito).
+// Crea cuenta Auth + perfil en DB. Si ya existe, lanza error amigable.
+export async function registerManualUser({
+  nombres, apellidos, dni, email, telefono, tipoPersona = 'natural',
+  nombreEmpresa = '', rif = '', direccionFiscal = '', direccionOficina = '',
+  telefonoEmpresa = '', contactoFacturaNombre = '', contactoFacturaEmail = '',
+  responsableNombre = '', responsableTelefono = '', cargo = '',
+  afiliado = false, tipoAfiliacion = '', planAfiliacion = ''
+}) {
+  const id = digits(dni) || digits(rif)
+  if (!id) throw new Error('Indica la cédula o el RIF.')
+  const emailFinal = String(email || '').trim().toLowerCase() || `cedula_${id}@avgh.local`
+  const auth = getAuth(importApp)
+
+  const usersSnap = await get(ref(db, `${DB_ROOT}/users`))
+  const users = usersSnap.val() || {}
+  const existing = Object.entries(users).find(([, u]) =>
+    (dni && digits(u?.dni || u?.cedula) === digits(dni)) ||
+    (rif && String(u?.rif || '').toUpperCase() === String(rif).toUpperCase()) ||
+    (email && String(u?.email || '').toLowerCase() === emailFinal)
+  )
+  if (existing) {
+    const err = new Error('Este usuario ya está registrado.')
+    err.code = 'auth/duplicate-user'
+    throw err
+  }
+
+  let uid
+  try {
+    uid = (await createUserWithEmailAndPassword(auth, emailFinal, id)).user.uid
+  } catch (e) {
+    if (e?.code === 'auth/email-already-in-use') {
+      const err = new Error('Este usuario ya está registrado.')
+      err.code = 'auth/duplicate-user'
+      throw err
+    }
+    throw e
+  }
+
+  const esJuridico = tipoPersona === 'juridico'
+  const perfil = {
+    nombres: norm(nombres).toUpperCase(),
+    apellidos: norm(apellidos).toUpperCase(),
+    dni: id,
+    cedula: id,
+    rif: norm(rif).toUpperCase(),
+    email: emailFinal,
+    telefono: norm(telefono),
+    tipoPersona: esJuridico ? 'juridico' : 'natural',
+    perfilAsistente: 'asistente',
+    empresa: norm(nombreEmpresa || '').toUpperCase(),
+    nombreEmpresa: norm(nombreEmpresa || '').toUpperCase(),
+    telefonoEmpresa: norm(telefonoEmpresa),
+    cargo: norm(cargo).toUpperCase(),
+    direccionFiscal: norm(direccionFiscal),
+    direccionOficina: norm(direccionOficina),
+    contactoFacturaNombre: norm(contactoFacturaNombre),
+    contactoFacturaEmail: norm(contactoFacturaEmail).toLowerCase(),
+    responsableNombre: norm(responsableNombre),
+    responsableTelefono: norm(responsableTelefono),
+    afiliado: afiliado === true,
+    tipoAfiliacion: afiliado ? (tipoAfiliacion || (esJuridico ? 'corporativo' : 'individual')) : '',
+    planAfiliacion: afiliado ? (planAfiliacion || tipoAfiliacion || (esJuridico ? 'corporativo' : 'individual')) : '',
+    afiliadoDesde: afiliado ? Date.now() : null,
+    onboardingCompleted: true,
+    rol: 'member',
+    fechaRegistro: Date.now(),
+    origen: 'manual_admin'
+  }
+  await update(ref(db, `${DB_ROOT}/users/${uid}`), perfil)
+  return { uid, email: emailFinal, passwordInicial: id }
+}
+
 export async function importarAfiliados({ arrayBuffer, actualizarExistentes = false, onProgress }) {
   const { people } = parsearExcelAfiliados({ arrayBuffer })
   if (!people.length) throw new Error('No se encontraron registros válidos (nombre/razón social + cédula o RIF).')

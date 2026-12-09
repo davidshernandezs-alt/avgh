@@ -9,6 +9,7 @@ import {
   FaChair,
   FaPlus,
   FaUserCheck,
+  FaUserPlus,
   FaCheck,
   FaXmark,
   FaAward
@@ -16,7 +17,8 @@ import {
 import { ref, update, set, push, get } from 'firebase/database'
 import { db, DB_ROOT } from '../firebase'
 import { useLang } from '../i18n'
-import { useActivities, useAllUsers, useAllInscripciones, useAllFacturas, createInscription, useSurveyResponses, saveUserCertificate } from '../data/useData'
+import { useActivities, useAllUsers, useAllInscripciones, useAllFacturas, createInscriptionWithCapacity, useSurveyResponses, saveUserCertificate } from '../data/useData'
+import { registerManualUser } from '../data/affiliateImport'
 import { SURVEY_QUESTIONS } from '../data/survey'
 import { localize } from '../utils/localized'
 import { formatDate } from '../components/ActivityCard'
@@ -57,7 +59,7 @@ export default function AdminDashboard() {
 
   const [selectedActId, setSelectedActId] = useState('') // Sin evento preseleccionado: el admin elige cuál ver
   const [periodMonths, setPeriodMonths] = useState(6)
-  const [openPanel, setOpenPanel] = useState('') // 'inscripcion' | 'afiliacion' | 'certificados'
+  const [openPanel, setOpenPanel] = useState('') // 'inscripcion' | 'afiliacion' | 'registro' | 'certificados'
   const [asistenciaSort, setAsistenciaSort] = useState('nombre-asc')
   const [asistenciaTipo, setAsistenciaTipo] = useState('all')
   const [asistenciaSearch, setAsistenciaSearch] = useState('')
@@ -95,6 +97,28 @@ export default function AdminDashboard() {
   const [affMsg, setAffMsg] = useState('')
   const [busy, setBusy] = useState(false)
   const [affBusy, setAffBusy] = useState(false)
+  const [manualUserForm, setManualUserForm] = useState({
+    nombres: '',
+    apellidos: '',
+    dni: '',
+    email: '',
+    telefono: '',
+    tipoPersona: 'natural',
+    afiliado: false,
+    tipoAfiliacion: 'individual',
+    nombreEmpresa: '',
+    rif: '',
+    telefonoEmpresa: '',
+    direccionFiscal: '',
+    direccionOficina: '',
+    contactoFacturaNombre: '',
+    contactoFacturaEmail: '',
+    responsableNombre: '',
+    responsableTelefono: '',
+    cargo: ''
+  })
+  const [manualUserMsg, setManualUserMsg] = useState('')
+  const [manualUserBusy, setManualUserBusy] = useState(false)
   const [certActId, setCertActId] = useState(actividades[0]?.id || '')
   const [certRow, setCertRow] = useState(null)
   const [certSort, setCertSort] = useState('nombre-asc')
@@ -354,9 +378,9 @@ export default function AdminDashboard() {
         email: manualForm.email || `${manualForm.dni}@avgh.local`,
         dni: manualForm.dni
       }
-      const fakeUid = `manual_${Date.now()}_${Math.floor(Math.random() * 1000)}`
+      const uid = `manual_${String(manualForm.dni || '').replace(/\D/g, '') || Date.now()}`
       const esAfiliado = ['afiliado'].includes(manualForm.tipoAsistente)
-      await set(ref(db, `${DB_ROOT}/users/${fakeUid}`), {
+      await set(ref(db, `${DB_ROOT}/users/${uid}`), {
         ...fakeUser,
         rol: 'member',
         tipoPersona: 'natural',
@@ -366,21 +390,23 @@ export default function AdminDashboard() {
         afiliadoDesde: esAfiliado ? Date.now() : null,
         fechaRegistro: Date.now()
       })
-      await createInscription({
-        uid: fakeUid,
+      await createInscriptionWithCapacity({
+        uid,
         actividad: act,
         user: fakeUser,
         metodoPago: esGratis ? 'gratis' : manualForm.metodoPago,
         estado: pagado ? 'confirmada' : 'pendiente',
         monto: esGratis ? 0 : (pagado ? (Number(act?.precio) || 0) : 0),
         tipoAsistente: manualForm.tipoAsistente,
+        afiliado: esAfiliado,
+        planAfiliacion: esAfiliado ? 'individual' : '',
         validadaFecha: pagado ? Date.now() : null,
         presente: false
       })
       setMsg('✅ Inscripción manual registrada con éxito.')
       setManualForm({ nombres: '', apellidos: '', dni: '', email: '', tipoAsistente: 'regular', metodoPago: 'cash', pagado: true, actividadId: targetActId })
-    } catch {
-      setMsg(t('admin.errorSave'))
+    } catch (err) {
+      setMsg(err?.message === 'Ya te encuentras inscrito en esta actividad.' ? '⚠️ Ya te encuentras inscrito en esta actividad. No puedes duplicar la inscripción.' : (err?.message || t('admin.errorSave')))
     } finally {
       setBusy(false)
     }
@@ -392,40 +418,40 @@ export default function AdminDashboard() {
       setAffMsg(t('home.requiredField'))
       return
     }
-    // Los Datos de la empresa / facturación son obligatorios para afiliados jurídicos
-    if (affiliateForm.tipoPersona === 'juridico') {
-      const requiredCompany = [
-        ['nombreEmpresa', 'Nombre de la Empresa'],
-        ['rif', 'RIF'],
-        ['telefonoEmpresa', 'Teléfono de la empresa'],
-        ['direccionFiscal', 'Dirección fiscal'],
-        ['direccionOficina', 'Dirección de oficina para envío de factura'],
-        ['contactoFacturaNombre', 'Contacto para recepción de factura'],
-        ['contactoFacturaEmail', 'Correo del contacto de factura'],
-        ['responsableNombre', 'Responsable de la inscripción'],
-        ['responsableTelefono', 'Teléfono del responsable']
-      ]
-      const faltan = requiredCompany.filter(([key]) => !String(affiliateForm[key] || '').trim()).map(([, label]) => label)
-      if (faltan.length) {
-        setAffMsg(`⚠️ Completa los Datos de la empresa / facturación: ${faltan.join(', ')}.`)
-        return
-      }
+    const isJuridico = affiliateForm.tipoPersona === 'juridico' || affiliateForm.tipoAfiliacion === 'corporativo'
+    const requiredBilling = isJuridico
+      ? [
+          ['nombreEmpresa', 'Nombre de la Empresa'],
+          ['rif', 'RIF'],
+          ['telefonoEmpresa', 'Teléfono de la empresa'],
+          ['direccionFiscal', 'Dirección fiscal'],
+          ['direccionOficina', 'Dirección de oficina para envío de factura'],
+          ['contactoFacturaNombre', 'Contacto para recepción de factura'],
+          ['contactoFacturaEmail', 'Correo del contacto de factura'],
+          ['responsableNombre', 'Responsable de la inscripción'],
+          ['responsableTelefono', 'Teléfono del responsable']
+        ]
+      : [
+          ['direccionFiscal', 'Dirección fiscal'],
+          ['contactoFacturaNombre', 'Nombre de contacto para factura'],
+          ['contactoFacturaEmail', 'Correo de contacto para factura']
+        ]
+    const faltan = requiredBilling.filter(([key]) => !String(affiliateForm[key] || '').trim()).map(([, label]) => label)
+    if (faltan.length) {
+      setAffMsg(`⚠️ Completa los datos de facturación: ${faltan.join(', ')}.`)
+      return
     }
     setAffBusy(true)
     setAffMsg('')
     try {
-      const newUid = `user_${Date.now()}_${Math.floor(Math.random() * 1000)}`
-      const userData = {
+      const res = await registerManualUser({
         nombres: affiliateForm.nombres,
         apellidos: affiliateForm.apellidos || '',
         dni: affiliateForm.dni.trim(),
-        email: affiliateForm.email || `${affiliateForm.dni}@avgh.local`,
+        email: affiliateForm.email || '',
         telefono: affiliateForm.telefono || '',
-        tipoPersona: affiliateForm.tipoPersona,
-        tipoAfiliacion: affiliateForm.tipoAfiliacion,
-        planAfiliacion: affiliateForm.tipoAfiliacion,
+        tipoPersona: isJuridico ? 'juridico' : 'natural',
         nombreEmpresa: affiliateForm.nombreEmpresa || '',
-        empresa: affiliateForm.nombreEmpresa || '',
         rif: affiliateForm.rif || '',
         telefonoEmpresa: affiliateForm.telefonoEmpresa || '',
         direccionFiscal: affiliateForm.direccionFiscal || '',
@@ -435,13 +461,10 @@ export default function AdminDashboard() {
         responsableNombre: affiliateForm.responsableNombre || '',
         responsableTelefono: affiliateForm.responsableTelefono || '',
         afiliado: true,
-        afiliadoDesde: Date.now(),
-        onboardingCompleted: true,
-        rol: 'member',
-        fechaRegistro: Date.now()
-      }
-      await set(ref(db, `${DB_ROOT}/users/${newUid}`), userData)
-      setAffMsg('✅ Afiliado registrado con éxito en el sistema.')
+        tipoAfiliacion: affiliateForm.tipoAfiliacion,
+        planAfiliacion: affiliateForm.tipoAfiliacion
+      })
+      setAffMsg(`✅ Afiliado registrado con éxito. Usuario creado (clave inicial: ${res.passwordInicial}).`)
       setAffiliateForm({
         nombres: '',
         apellidos: '',
@@ -460,10 +483,91 @@ export default function AdminDashboard() {
         responsableNombre: '',
         responsableTelefono: ''
       })
-    } catch {
-      setAffMsg(t('admin.errorSave'))
+    } catch (err) {
+      setAffMsg(err?.message === 'Este usuario ya está registrado.' ? '⚠️ Este usuario ya está registrado.' : (err?.message || t('admin.errorSave')))
     } finally {
       setAffBusy(false)
+    }
+  }
+
+  const handleManualUser = async (e) => {
+    e.preventDefault()
+    if (!manualUserForm.dni || !manualUserForm.nombres) {
+      setManualUserMsg(t('home.requiredField'))
+      return
+    }
+    const isJuridico = manualUserForm.tipoPersona === 'juridico' || manualUserForm.tipoAfiliacion === 'corporativo'
+    const requiredBilling = isJuridico
+      ? [
+          ['nombreEmpresa', 'Nombre de la Empresa'],
+          ['rif', 'RIF'],
+          ['telefonoEmpresa', 'Teléfono de la empresa'],
+          ['direccionFiscal', 'Dirección fiscal'],
+          ['direccionOficina', 'Dirección de oficina para envío de factura'],
+          ['contactoFacturaNombre', 'Contacto para recepción de factura'],
+          ['contactoFacturaEmail', 'Correo del contacto de factura'],
+          ['responsableNombre', 'Responsable de la inscripción'],
+          ['responsableTelefono', 'Teléfono del responsable']
+        ]
+      : [
+          ['direccionFiscal', 'Dirección fiscal'],
+          ['contactoFacturaNombre', 'Nombre de contacto para factura'],
+          ['contactoFacturaEmail', 'Correo de contacto para factura']
+        ]
+    const faltan = requiredBilling.filter(([key]) => !String(manualUserForm[key] || '').trim()).map(([, label]) => label)
+    if (faltan.length) {
+      setManualUserMsg(`⚠️ Completa los datos de facturación: ${faltan.join(', ')}.`)
+      return
+    }
+    setManualUserBusy(true)
+    setManualUserMsg('')
+    try {
+      const res = await registerManualUser({
+        nombres: manualUserForm.nombres,
+        apellidos: manualUserForm.apellidos || '',
+        dni: manualUserForm.dni.trim(),
+        email: manualUserForm.email || '',
+        telefono: manualUserForm.telefono || '',
+        tipoPersona: isJuridico ? 'juridico' : 'natural',
+        nombreEmpresa: manualUserForm.nombreEmpresa || '',
+        rif: manualUserForm.rif || '',
+        telefonoEmpresa: manualUserForm.telefonoEmpresa || '',
+        direccionFiscal: manualUserForm.direccionFiscal || '',
+        direccionOficina: manualUserForm.direccionOficina || '',
+        contactoFacturaNombre: manualUserForm.contactoFacturaNombre || '',
+        contactoFacturaEmail: manualUserForm.contactoFacturaEmail || '',
+        responsableNombre: manualUserForm.responsableNombre || '',
+        responsableTelefono: manualUserForm.responsableTelefono || '',
+        cargo: manualUserForm.cargo || '',
+        afiliado: manualUserForm.afiliado === true,
+        tipoAfiliacion: manualUserForm.afiliado ? manualUserForm.tipoAfiliacion : '',
+        planAfiliacion: manualUserForm.afiliado ? manualUserForm.tipoAfiliacion : ''
+      })
+      setManualUserMsg(`✅ Usuario registrado con éxito. Afiliado: ${manualUserForm.afiliado === true ? 'Sí' : 'No'}. Clave inicial: ${res.passwordInicial}.`)
+      setManualUserForm({
+        nombres: '',
+        apellidos: '',
+        dni: '',
+        email: '',
+        telefono: '',
+        tipoPersona: 'natural',
+        afiliado: false,
+        tipoAfiliacion: 'individual',
+        nombreEmpresa: '',
+        rif: '',
+        telefonoEmpresa: '',
+        direccionFiscal: '',
+        direccionOficina: '',
+        contactoFacturaNombre: '',
+        contactoFacturaEmail: '',
+        responsableNombre: '',
+        responsableTelefono: '',
+        cargo: ''
+      })
+    } catch (err) {
+      setManualUserMsg(err?.message === 'Este usuario ya está registrado.' ? '⚠️ Este usuario ya está registrado.' : (err?.message || t('admin.errorSave')))
+    } finally {
+      setManualUserBusy(false)
     }
   }
 
@@ -511,6 +615,9 @@ export default function AdminDashboard() {
             </button>
             <button className={`btn btn-sm ${openPanel === 'afiliacion' ? 'btn-primary' : 'btn-outline'}`} onClick={() => togglePanel('afiliacion')}>
               <FaUserCheck /> Afiliación Manual
+            </button>
+            <button className={`btn btn-sm ${openPanel === 'registro' ? 'btn-primary' : 'btn-outline'}`} onClick={() => togglePanel('registro')}>
+              <FaUserPlus /> Registro Manual
             </button>
             <button className={`btn btn-sm ${openPanel === 'certificados' ? 'btn-primary' : 'btn-outline'}`} onClick={() => togglePanel('certificados')}>
               <FaAward /> Generador de Certificados
@@ -882,7 +989,10 @@ export default function AdminDashboard() {
               <select
                 className="input"
                 value={affiliateForm.tipoPersona}
-                onChange={(e) => setAffiliateForm({ ...affiliateForm, tipoPersona: e.target.value })}
+                onChange={(e) => {
+                  const tipoPersona = e.target.value
+                  setAffiliateForm({ ...affiliateForm, tipoPersona, tipoAfiliacion: tipoPersona === 'juridico' ? 'corporativo' : 'individual' })
+                }}
               >
                 <option value="natural">Natural</option>
                 <option value="juridico">Jurídico / Empresa</option>
@@ -893,7 +1003,10 @@ export default function AdminDashboard() {
               <select
                 className="input"
                 value={affiliateForm.tipoAfiliacion}
-                onChange={(e) => setAffiliateForm({ ...affiliateForm, tipoAfiliacion: e.target.value })}
+                onChange={(e) => {
+                  const tipoAfiliacion = e.target.value
+                  setAffiliateForm({ ...affiliateForm, tipoAfiliacion, tipoPersona: tipoAfiliacion === 'corporativo' ? 'juridico' : 'natural' })
+                }}
               >
                 <option value="individual">Individual</option>
                 <option value="corporativo">Corporativo</option>
@@ -996,6 +1109,51 @@ export default function AdminDashboard() {
             </>
           )}
 
+          {affiliateForm.tipoPersona !== 'juridico' && (
+            <>
+              <div className="field-row">
+                <label className="field-label">
+                  <span>RIF (opcional)</span>
+                  <input
+                    className="input"
+                    value={affiliateForm.rif}
+                    onChange={(e) => setAffiliateForm({ ...affiliateForm, rif: e.target.value })}
+                  />
+                </label>
+                <label className="field-label">
+                  <span>Dirección fiscal *</span>
+                  <input
+                    className="input"
+                    value={affiliateForm.direccionFiscal}
+                    onChange={(e) => setAffiliateForm({ ...affiliateForm, direccionFiscal: e.target.value })}
+                    required
+                  />
+                </label>
+              </div>
+              <div className="field-row">
+                <label className="field-label">
+                  <span>Nombre de contacto para factura *</span>
+                  <input
+                    className="input"
+                    value={affiliateForm.contactoFacturaNombre}
+                    onChange={(e) => setAffiliateForm({ ...affiliateForm, contactoFacturaNombre: e.target.value })}
+                    required
+                  />
+                </label>
+                <label className="field-label">
+                  <span>Correo de contacto para factura *</span>
+                  <input
+                    type="email"
+                    className="input"
+                    value={affiliateForm.contactoFacturaEmail}
+                    onChange={(e) => setAffiliateForm({ ...affiliateForm, contactoFacturaEmail: e.target.value })}
+                    required
+                  />
+                </label>
+              </div>
+            </>
+          )}
+
           <div className="field-row">
             <label className="field-label">
               <span>{t('home.firstName')}</span>
@@ -1051,6 +1209,176 @@ export default function AdminDashboard() {
           <div className="btn-row" style={{ marginTop: '14px' }}>
             <button className="btn btn-primary" disabled={affBusy}>
               {affBusy ? '...' : <><FaUserCheck /> Registrar Afiliado</>}
+            </button>
+          </div>
+        </form>
+      </section>
+      )}
+
+      {/* Registro Manual de Usuario (Admin) */}
+      {openPanel === 'registro' && (
+      <section className="panel">
+        <div className="panel-head">
+          <FaUserPlus />
+          <h3>Registro Manual de Usuario (Admin)</h3>
+        </div>
+        <p className="auth-hint">Registra un usuario nuevo en el sistema. Si ya existe con la misma cédula/RIF o correo, no se crea duplicado: el admin verá el mensaje “Este usuario ya está registrado”.</p>
+
+        <form className="form form-pad" onSubmit={handleManualUser}>
+          <div className="field-row">
+            <label className="field-label">
+              <span>Tipo de Persona</span>
+              <select
+                className="input"
+                value={manualUserForm.tipoPersona}
+                onChange={(e) => {
+                  const tipoPersona = e.target.value
+                  setManualUserForm({ ...manualUserForm, tipoPersona, tipoAfiliacion: tipoPersona === 'juridico' ? 'corporativo' : 'individual' })
+                }}
+              >
+                <option value="natural">Natural</option>
+                <option value="juridico">Jurídico / Empresa</option>
+              </select>
+            </label>
+            <label className="field-label">
+              <span>Plan de afiliación</span>
+              <select
+                className="input"
+                value={manualUserForm.tipoAfiliacion}
+                onChange={(e) => {
+                  const tipoAfiliacion = e.target.value
+                  setManualUserForm({ ...manualUserForm, tipoAfiliacion, tipoPersona: tipoAfiliacion === 'corporativo' ? 'juridico' : 'natural' })
+                }}
+              >
+                <option value="individual">Individual</option>
+                <option value="corporativo">Corporativo</option>
+              </select>
+            </label>
+            <label className="field-label">
+              <span>¿Afiliado?</span>
+              <select
+                className="input"
+                value={manualUserForm.afiliado ? 'si' : 'no'}
+                onChange={(e) => setManualUserForm({ ...manualUserForm, afiliado: e.target.value === 'si' })}
+              >
+                <option value="si">Sí</option>
+                <option value="no">No</option>
+              </select>
+            </label>
+          </div>
+
+          {manualUserForm.tipoPersona === 'juridico' && (
+            <>
+              <div className="field-row">
+                <label className="field-label">
+                  <span>Nombre de la Empresa</span>
+                  <input className="input" value={manualUserForm.nombreEmpresa} onChange={(e) => setManualUserForm({ ...manualUserForm, nombreEmpresa: e.target.value })} required />
+                </label>
+                <label className="field-label">
+                  <span>RIF</span>
+                  <input className="input" value={manualUserForm.rif} onChange={(e) => setManualUserForm({ ...manualUserForm, rif: e.target.value })} required />
+                </label>
+              </div>
+              <div className="field-row">
+                <label className="field-label">
+                  <span>Teléfono de la empresa</span>
+                  <input className="input" value={manualUserForm.telefonoEmpresa} onChange={(e) => setManualUserForm({ ...manualUserForm, telefonoEmpresa: e.target.value })} required />
+                </label>
+                <label className="field-label">
+                  <span>Dirección fiscal</span>
+                  <input className="input" value={manualUserForm.direccionFiscal} onChange={(e) => setManualUserForm({ ...manualUserForm, direccionFiscal: e.target.value })} required />
+                </label>
+              </div>
+              <div className="field-row">
+                <label className="field-label">
+                  <span>Dirección de oficina (envío de factura)</span>
+                  <input className="input" value={manualUserForm.direccionOficina} onChange={(e) => setManualUserForm({ ...manualUserForm, direccionOficina: e.target.value })} required />
+                </label>
+                <label className="field-label">
+                  <span>Contacto para recepción de factura</span>
+                  <input className="input" value={manualUserForm.contactoFacturaNombre} onChange={(e) => setManualUserForm({ ...manualUserForm, contactoFacturaNombre: e.target.value })} required />
+                </label>
+              </div>
+              <div className="field-row">
+                <label className="field-label">
+                  <span>Correo del contacto de factura</span>
+                  <input type="email" className="input" value={manualUserForm.contactoFacturaEmail} onChange={(e) => setManualUserForm({ ...manualUserForm, contactoFacturaEmail: e.target.value })} required />
+                </label>
+                <label className="field-label">
+                  <span>Responsable de la inscripción</span>
+                  <input className="input" value={manualUserForm.responsableNombre} onChange={(e) => setManualUserForm({ ...manualUserForm, responsableNombre: e.target.value })} required />
+                </label>
+              </div>
+              <div className="field-row">
+                <label className="field-label">
+                  <span>Teléfono del responsable</span>
+                  <input className="input" value={manualUserForm.responsableTelefono} onChange={(e) => setManualUserForm({ ...manualUserForm, responsableTelefono: e.target.value })} required />
+                </label>
+                <label className="field-label">
+                  <span>Cargo</span>
+                  <input className="input" value={manualUserForm.cargo} onChange={(e) => setManualUserForm({ ...manualUserForm, cargo: e.target.value })} />
+                </label>
+              </div>
+            </>
+          )}
+
+          {manualUserForm.tipoPersona !== 'juridico' && (
+            <>
+              <div className="field-row">
+                <label className="field-label">
+                  <span>RIF (opcional)</span>
+                  <input className="input" value={manualUserForm.rif} onChange={(e) => setManualUserForm({ ...manualUserForm, rif: e.target.value })} />
+                </label>
+                <label className="field-label">
+                  <span>Dirección fiscal *</span>
+                  <input className="input" value={manualUserForm.direccionFiscal} onChange={(e) => setManualUserForm({ ...manualUserForm, direccionFiscal: e.target.value })} required />
+                </label>
+              </div>
+              <div className="field-row">
+                <label className="field-label">
+                  <span>Nombre de contacto para factura *</span>
+                  <input className="input" value={manualUserForm.contactoFacturaNombre} onChange={(e) => setManualUserForm({ ...manualUserForm, contactoFacturaNombre: e.target.value })} required />
+                </label>
+                <label className="field-label">
+                  <span>Correo de contacto para factura *</span>
+                  <input type="email" className="input" value={manualUserForm.contactoFacturaEmail} onChange={(e) => setManualUserForm({ ...manualUserForm, contactoFacturaEmail: e.target.value })} required />
+                </label>
+              </div>
+            </>
+          )}
+
+          <div className="field-row">
+            <label className="field-label">
+              <span>{t('home.firstName')}</span>
+              <input className="input" value={manualUserForm.nombres} onChange={(e) => setManualUserForm({ ...manualUserForm, nombres: e.target.value })} required />
+            </label>
+            <label className="field-label">
+              <span>{t('home.lastName')}</span>
+              <input className="input" value={manualUserForm.apellidos} onChange={(e) => setManualUserForm({ ...manualUserForm, apellidos: e.target.value })} />
+            </label>
+          </div>
+
+          <div className="field-row">
+            <label className="field-label">
+              <span>{t('profile.dni')}</span>
+              <input className="input" value={manualUserForm.dni} onChange={(e) => setManualUserForm({ ...manualUserForm, dni: e.target.value })} required />
+            </label>
+            <label className="field-label">
+              <span>Teléfono</span>
+              <input className="input" value={manualUserForm.telefono} onChange={(e) => setManualUserForm({ ...manualUserForm, telefono: e.target.value })} />
+            </label>
+          </div>
+
+          <label className="field-label">
+            <span>{t('home.email')}</span>
+            <input type="email" className="input" value={manualUserForm.email} onChange={(e) => setManualUserForm({ ...manualUserForm, email: e.target.value })} />
+          </label>
+
+          {manualUserMsg && <p className="form-success">{manualUserMsg}</p>}
+
+          <div className="btn-row" style={{ marginTop: '14px' }}>
+            <button className="btn btn-primary" disabled={manualUserBusy}>
+              {manualUserBusy ? '...' : <><FaUserPlus /> Registrar Usuario</>}
             </button>
           </div>
         </form>

@@ -3,7 +3,7 @@ import { FaUsers, FaXmark, FaBuilding, FaUser, FaBan, FaUserSlash, FaLockOpen, F
 import { ref, get, set, update } from 'firebase/database'
 import { db, DB_ROOT } from '../firebase'
 import { useLang } from '../i18n'
-import { useAllUsers, useAllCompaniesEmployees, useAllFacturas, setUserEstado, setInscripcionEstado, deleteUserAccount } from '../data/useData'
+import { useAllUsers, useAllCompaniesEmployees, useAllFacturas, setUserEstado, setInscripcionEstado, deleteUserAccount, setUserAffiliation } from '../data/useData'
 import { formatDate } from '../components/ActivityCard'
 import AdminEditPersonModal from '../components/AdminEditPersonModal'
 import AttachmentButtons from '../components/AttachmentButtons'
@@ -85,6 +85,9 @@ export default function AdminMembers() {
   const [employeeDetail, setEmployeeDetail] = useState(null)
   const [codeCfg, setCodeCfg] = useState({ prefijo: 'AVGH-', siguiente: 1 })
   const [codeMsg, setCodeMsg] = useState('')
+  const [affModal, setAffModal] = useState(null) // { member, mode }
+  const [affForm, setAffForm] = useState({})
+  const [affMsg, setAffMsg] = useState('')
   const fileInputRef = useRef(null)
   const PAGE_SIZE = 9
 
