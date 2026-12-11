@@ -316,6 +316,7 @@ export async function importarExcelInscritos({ arrayBuffer, actividad, onProgres
       // borrar datos ya existentes (email, cédula, teléfono, empresa...).
       if (p.dni) perfil.dni = p.dni
       if (p.email) perfil.email = emailFinal
+      perfil.authEmail = userOld?.authEmail || emailFinal
       if (p.telefono) perfil.telefono = p.telefono
       if (p.empresa) { perfil.empresa = p.empresa; perfil.nombreEmpresa = p.empresa }
       if (p.cargo) perfil.cargo = p.cargo

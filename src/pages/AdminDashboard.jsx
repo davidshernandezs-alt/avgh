@@ -406,7 +406,7 @@ export default function AdminDashboard() {
       setMsg('✅ Inscripción manual registrada con éxito.')
       setManualForm({ nombres: '', apellidos: '', dni: '', email: '', tipoAsistente: 'regular', metodoPago: 'cash', pagado: true, actividadId: targetActId })
     } catch (err) {
-      setMsg(err?.message === 'Ya te encuentras inscrito en esta actividad.' ? '⚠️ Ya te encuentras inscrito en esta actividad. No puedes duplicar la inscripción.' : (err?.message || t('admin.errorSave')))
+      setMsg('⚠️ Ya te encuentras inscrito en esta actividad. No puedes duplicar la inscripción.')
     } finally {
       setBusy(false)
     }

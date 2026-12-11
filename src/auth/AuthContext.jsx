@@ -13,8 +13,13 @@ import {
 import { ref, set, update, get, onValue, off } from 'firebase/database'
 import { db, DB_ROOT, getAuthSafe } from '../firebase'
 import { docDigits, documentMatches, normalizeDocument } from '../utils/idDocument'
+import { clearLoginAttempts, formatRetryTime, getLoginAttemptState, registerLoginFailure } from '../utils/loginAttempts'
 
 const AuthContext = createContext(null)
+
+function codeOf(err) {
+  return String(err && (err.code || err.message) || '')
+}
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null)
@@ -138,127 +143,206 @@ export function AuthProvider({ children }) {
     }
   }
 
-  const login = async (identifier, password) => {
+  const performLogin = async (identifier, password) => {
     const currentAuth = getAuthSafe()
     if (!currentAuth) throw new Error('auth-unavailable')
-    const cleanId = identifier.trim()
+    const cleanId = String(identifier || '').trim()
+    const isEmail = cleanId.includes('@')
     // Válido para cédula (V-), RIF (J-) y cualquier otro tipo de documento.
     const cleanDni = docDigits(cleanId)
     const cleanPassDni = docDigits(password)
-    const normalizedDoc = cleanId.includes('@') ? '' : normalizeDocument(cleanId)
-
-    // 1. Si es email directo, intentar login inmediato sin lecturas previas a DB que fallen por reglas de seguridad
-    const possibleEmails = []
-    if (cleanId.includes('@')) {
-      possibleEmails.push(cleanId.toLowerCase())
-    } else {
-      possibleEmails.push(`cedula_${cleanDni}@avgh.local`)
+    const passDigits = docDigits(password)
+    const normalizedDoc = isEmail ? '' : normalizeDocument(cleanId)
+    // La clave inicial creada por admin/Excel son solo dígitos. Si el usuario
+    // escribe "V-1234", "J-1234-5" o "RIF 1234", usamos su versión en dígitos
+    // como intento principal (sin sumar intentos fallidos).
+    const passwordLooksLikeDocument = /^[VEJPGCMR][\s-]?[\d][\d\s-]*$/i.test(String(password || '').trim())
+    const normalizedPassword = passwordLooksLikeDocument ? passDigits : String(password || '')
+    const docDigitsOf = (value) => docDigits(value)
+    const isBadCredential = (err) => ['auth/wrong-password', 'auth/invalid-credential', 'auth/user-not-found'].includes(codeOf(err))
+    const passwordCandidatesFor = (u) => {
+      const out = []
+      const add = (p) => {
+        const value = String(p || '')
+        if (value && !out.includes(value)) out.push(value)
+      }
+      add(normalizedPassword)
+      if (u && passDigits.length >= 4) {
+        const docs = [...new Set([u?.dni, u?.cedula, u?.rif].map(docDigitsOf).filter(Boolean))]
+        if (docs.includes(passDigits)) docs.forEach(add)
+      }
+      return out.slice(0, 2)
     }
 
     let lastError = null
-    for (const emailTry of possibleEmails) {
-      try {
-        await signInWithEmailAndPassword(currentAuth, emailTry, password)
-        if (!cleanId.includes('@')) {
-          await migrateLegacyData({
-            toUid: currentAuth.currentUser?.uid,
-            dni: cleanDni,
-            fromUids: [`emp_${cleanDni}`]
-          })
+    const signInOnce = async (email, passwords) => {
+      const e = String(email || '').trim().toLowerCase()
+      if (!e.includes('@')) return null
+      const list = Array.isArray(passwords) ? passwords : [passwords]
+      for (const pwd of list) {
+        try {
+          const cred = await signInWithEmailAndPassword(currentAuth, e, pwd)
+          return { cred, email: e }
+        } catch (err) {
+          lastError = err
+          if (codeOf(err) === 'auth/too-many-requests') throw err
+          if (!isBadCredential(err)) throw err
         }
-        return // ¡Inicio de sesión exitoso!
-      } catch (err) {
-        lastError = err
       }
+      return null
+    }
+    const onSuccess = async (result, profileUid) => {
+      if (!isEmail) {
+        await migrateLegacyData({
+          toUid: currentAuth.currentUser?.uid,
+          dni: cleanDni,
+          fromUids: [`emp_${cleanDni}`]
+        })
+      }
+      if (profileUid && result?.email) {
+        try {
+          await update(ref(db, `${DB_ROOT}/users/${profileUid}`), { authEmail: result.email })
+        } catch {
+          /* ignore */
+        }
+      }
+      return result.cred
     }
 
-    // 2. Si falló con el email sintético por cédula, intentar buscar en DB si tiene un email personalizado registrado
-    if (!cleanId.includes('@')) {
+    // Login por correo: buscar perfil para probar cédula/RIF como clave inicial.
+    if (isEmail) {
+      let emailProfile = null
       try {
         const usersSnap = await get(ref(db, `${DB_ROOT}/users`))
         const allUsers = usersSnap.val() || {}
-        for (const [, u] of Object.entries(allUsers)) {
-          if (documentMatches(u.dni, cleanDni) || documentMatches(u.cedula, cleanDni) || documentMatches(u.rif, cleanDni)) {
-            if (u.email && !possibleEmails.includes(u.email.trim().toLowerCase())) {
-              try {
-                await signInWithEmailAndPassword(currentAuth, u.email.trim().toLowerCase(), password)
-                await migrateLegacyData({
-                  toUid: currentAuth.currentUser?.uid,
-                  dni: cleanDni,
-                  fromUids: [`emp_${cleanDni}`]
-                })
-                return
-              } catch (e) {
-                lastError = e
-              }
-            }
-          }
-        }
-      } catch {
-        /* ignore db read errors if rules block it */
-      }
-    }
-
-    // 3. Si aún no existe cuenta en Auth para este empleado registrado por empresa, intentamos registrarlo/crearlo automáticamente en Auth con la clave provista
-    if (!cleanId.includes('@')) {
-      try {
-        const compSnap = await get(ref(db, `${DB_ROOT}/companies`))
-        const allCompanies = compSnap.val() || {}
-        for (const [compUid, comp] of Object.entries(allCompanies)) {
-          const emps = comp.employees || {}
-          for (const [, emp] of Object.entries(emps)) {
-            if (documentMatches(emp.dni, cleanDni)) {
-              const empEmail = (emp.email && emp.email.includes('@') && !emp.email.includes('@avgh.local')) 
-                ? emp.email.toLowerCase() 
-                : `cedula_${cleanDni}@avgh.local`
-              try {
-                // Intentar crear la cuenta en Auth para este empleado por primera vez
-                const newCred = await createUserWithEmailAndPassword(currentAuth, empEmail, password)
-                const uid = newCred.user.uid
-                // Crear su perfil de usuario en /users para que tenga acceso completo
-                await set(ref(db, `${DB_ROOT}/users/${uid}`), {
-                  nombres: emp.nombres || '',
-                  apellidos: emp.apellidos || '',
-                  dni: normalizedDoc || emp.dni || '',
-                  email: empEmail,
-                  cargo: emp.cargo || '',
-                  empresa: comp.nombreEmpresa || '',
-                  tipoPersona: 'natural',
-                  afiliado: true,
-                  uidOrigen: `emp_${cleanDni}`,
-                  fechaRegistro: Date.now()
-                })
-                await migrateLegacyData({ toUid: uid, dni: cleanDni, fromUids: [`emp_${cleanDni}`] })
-                return
-              } catch (createErr) {
-                // Si el correo ya estaba en use, intentamos simplemente hacer signIn
-                if (codeOf(createErr) === 'auth/email-already-in-use') {
-                  try {
-                    await signInWithEmailAndPassword(currentAuth, empEmail, password)
-                    await migrateLegacyData({
-                      toUid: currentAuth.currentUser?.uid,
-                      dni: cleanDni,
-                      fromUids: [`emp_${cleanDni}`]
-                    })
-                    return
-                  } catch (e) {
-                    lastError = e
-                  }
-                } else {
-                  lastError = createErr
-                }
-              }
-            }
-          }
-        }
+        emailProfile = Object.entries(allUsers).find(([, u]) =>
+          String(u?.email || '').trim().toLowerCase() === cleanId ||
+          String(u?.authEmail || '').trim().toLowerCase() === cleanId
+        )?.[1] || null
       } catch {
         /* ignore */
       }
+      const result = await signInOnce(cleanId, passwordCandidatesFor(emailProfile))
+      if (result) return onSuccess(result)
+      throw lastError || new Error('auth/wrong-password')
     }
 
-    // 4. Inscritos registrados por el admin: si nunca se creó su cuenta en Auth,
-    // la activamos usando la cédula como clave por defecto.
-    if (!cleanId.includes('@') && cleanPassDni === cleanDni && cleanDni.length >= 4) {
+    if (!cleanDni) throw new Error('auth/user-not-found')
+
+    // 1. Buscar el perfil por documento y usar su correo real de Auth.
+    let profileUid = null
+    let profile = null
+    try {
+      const usersSnap = await get(ref(db, `${DB_ROOT}/users`))
+      const allUsers = usersSnap.val() || {}
+      for (const [uid, u] of Object.entries(allUsers)) {
+        if (documentMatches(u?.dni, cleanDni) || documentMatches(u?.cedula, cleanDni) || documentMatches(u?.rif, cleanDni)) {
+          profileUid = uid
+          profile = u
+          break
+        }
+      }
+    } catch {
+      /* ignore db read errors if rules block it */
+    }
+
+    if (profile) {
+      const emails = []
+      const addEmail = (value) => {
+        const e = String(value || '').trim().toLowerCase()
+        if (e.includes('@') && !emails.includes(e)) emails.push(e)
+      }
+      addEmail(profile.authEmail)
+      addEmail(profile.email)
+      for (const doc of [profile.dni, profile.cedula, profile.rif]) {
+        const d = docDigits(doc)
+        if (d) {
+          addEmail(`cedula_${d}@avgh.local`)
+          addEmail(`${d}@avgh.local`)
+        }
+      }
+      const realEmail = emails.find((e) => !e.includes('@avgh.local'))
+      const primary = realEmail || emails[0]
+      if (primary) {
+        const result = await signInOnce(primary, passwordCandidatesFor(profile))
+        if (result) return onSuccess(result, profileUid)
+        // Legacy: solo si Firebase indicó que el correo principal no existe.
+        // Si la clave estuvo mal no probamos otros correos, para no disparar
+        // TOO_MANY_ATTEMPTS_TRY_LATER.
+        if (codeOf(lastError) === 'auth/user-not-found' && !profile.authEmail && !primary.includes('@avgh.local')) {
+          const legacy = emails.find((e) => e.includes('@avgh.local') && e !== primary)
+          if (legacy) {
+            const result2 = await signInOnce(legacy, passwordCandidatesFor(profile))
+            if (result2) return onSuccess(result2, profileUid)
+          }
+        }
+      }
+    }
+
+    // 2. Empleados registrados por empresa que aún no tienen cuenta en Auth.
+    try {
+      const compSnap = await get(ref(db, `${DB_ROOT}/companies`))
+      const allCompanies = compSnap.val() || {}
+      for (const [, comp] of Object.entries(allCompanies)) {
+        const emps = comp.employees || {}
+        for (const [, emp] of Object.entries(emps)) {
+          if (!documentMatches(emp.dni, cleanDni)) continue
+          const empEmails = []
+          const addEmpEmail = (value) => {
+            const e = String(value || '').trim().toLowerCase()
+            if (e.includes('@') && !empEmails.includes(e)) empEmails.push(e)
+          }
+          addEmpEmail(emp.authEmail)
+          addEmpEmail(emp.email)
+          for (const doc of [emp.dni, emp.rif]) {
+            const d = docDigits(doc)
+            if (d) {
+              addEmpEmail(`cedula_${d}@avgh.local`)
+              addEmpEmail(`${d}@avgh.local`)
+            }
+          }
+          for (const e of empEmails) {
+            const result = await signInOnce(e, passwordCandidatesFor(emp))
+            if (result) return onSuccess(result)
+          }
+
+          const empEmail = emp.email && emp.email.includes('@') && !emp.email.includes('@avgh.local')
+            ? emp.email.toLowerCase()
+            : `cedula_${cleanDni}@avgh.local`
+          try {
+            const newCred = await createUserWithEmailAndPassword(currentAuth, empEmail, normalizedPassword)
+            const uid = newCred.user.uid
+            await set(ref(db, `${DB_ROOT}/users/${uid}`), {
+              nombres: emp.nombres || '',
+              apellidos: emp.apellidos || '',
+              dni: normalizedDoc || emp.dni || '',
+              email: empEmail,
+              authEmail: empEmail,
+              cargo: emp.cargo || '',
+              empresa: comp.nombreEmpresa || '',
+              tipoPersona: 'natural',
+              afiliado: true,
+              uidOrigen: `emp_${cleanDni}`,
+              fechaRegistro: Date.now()
+            })
+            await migrateLegacyData({ toUid: uid, dni: cleanDni, fromUids: [`emp_${cleanDni}`] })
+            return newCred
+          } catch (createErr) {
+            if (codeOf(createErr) === 'auth/email-already-in-use') {
+              const result = await signInOnce(empEmail, passwordCandidatesFor(emp))
+              if (result) return onSuccess(result)
+            } else {
+              lastError = createErr
+            }
+          }
+        }
+      }
+    } catch {
+      /* ignore */
+    }
+
+    // 3. Inscritos registrados por el admin: activar cuenta si la clave es el documento.
+    if (cleanPassDni === cleanDni && cleanDni.length >= 4) {
       try {
         const [usersSnap, inscSnap] = await Promise.all([
           get(ref(db, `${DB_ROOT}/users`)),
@@ -285,15 +369,21 @@ export function AuthProvider({ children }) {
         }
         if (foundUser) {
           const u = foundUser.data || {}
-          const email = u.email && u.email.includes('@') && !u.email.includes('@avgh.local')
+          const realEmail = u.email && u.email.includes('@') && !u.email.includes('@avgh.local')
             ? u.email.toLowerCase()
-            : `cedula_${cleanDni}@avgh.local`
+            : ''
+          const email = realEmail || u.authEmail || `cedula_${cleanDni}@avgh.local`
+          for (const e of [email, `cedula_${cleanDni}@avgh.local`, `${cleanDni}@avgh.local`]) {
+            const result = await signInOnce(e, passwordCandidatesFor(u))
+            if (result) return onSuccess(result, foundUser.uid)
+          }
           try {
-            const cred = await createUserWithEmailAndPassword(currentAuth, email, password)
+            const cred = await createUserWithEmailAndPassword(currentAuth, email, normalizedPassword)
             await set(ref(db, `${DB_ROOT}/users/${cred.user.uid}`), {
               ...u,
               dni: normalizedDoc || u.dni || cleanDni,
               email,
+              authEmail: email,
               uidOrigen: foundUser.uid || '',
               fechaRegistro: u.fechaRegistro || Date.now()
             })
@@ -302,16 +392,11 @@ export function AuthProvider({ children }) {
               dni: cleanDni,
               fromUids: [foundUser.uid, `emp_${cleanDni}`]
             })
-            return
+            return cred
           } catch (createErr) {
             if (codeOf(createErr) === 'auth/email-already-in-use') {
-              await signInWithEmailAndPassword(currentAuth, email, password)
-              await migrateLegacyData({
-                toUid: currentAuth.currentUser?.uid,
-                dni: cleanDni,
-                fromUids: [foundUser.uid, `emp_${cleanDni}`]
-              })
-              return
+              const result = await signInOnce(email, passwordCandidatesFor(u))
+              if (result) return onSuccess(result, foundUser.uid)
             }
             lastError = createErr
           }
@@ -322,6 +407,27 @@ export function AuthProvider({ children }) {
     }
 
     throw lastError || new Error('auth/user-not-found')
+  }
+
+  const login = async (identifier, password) => {
+    const state = getLoginAttemptState(identifier)
+    if (state.blocked) {
+      const err = new Error(`Demasiados intentos. Espera ${formatRetryTime(state.retryAfterMs)} antes de volver a intentar.`)
+      err.code = 'auth/local-lockout'
+      err.retryAfterMs = state.retryAfterMs
+      err.remainingAttempts = 0
+      throw err
+    }
+    try {
+      const result = await performLogin(identifier, password)
+      clearLoginAttempts(identifier)
+      return result
+    } catch (err) {
+      const remaining = registerLoginFailure(identifier)
+      err.remainingAttempts = remaining
+      err.retryAfterMs = getLoginAttemptState(identifier).retryAfterMs
+      throw err
+    }
   }
 
   const register = async (data) => {
@@ -391,6 +497,7 @@ export function AuthProvider({ children }) {
       ...safe,
       dni: dni ? dni.trim() : '',
       email: userEmail,
+      authEmail: userEmail,
       afiliado: data.afiliado === true,
       fechaRegistro: Date.now(),
       notificarNuevo: 'registro'
@@ -439,15 +546,17 @@ export function AuthProvider({ children }) {
 
   const updateProfileData = async (fields) => {
     if (!user) throw new Error('No session')
+    const fieldsToSave = { ...fields }
     if (fields.email && auth && auth.currentUser) {
       try {
         await updateEmail(auth.currentUser, fields.email.trim().toLowerCase())
+        fieldsToSave.authEmail = fields.email.trim().toLowerCase()
       } catch (err) {
         // Si requiere reautenticación o el email ya está en uso, dejamos que actualice en DB pero informamos o manejamos
         console.warn('Could not update Auth email:', err)
       }
     }
-    await update(ref(db, `${DB_ROOT}/users/${user.uid}`), fields)
+    await update(ref(db, `${DB_ROOT}/users/${user.uid}`), fieldsToSave)
   }
 
   const clearBlocked = () => setBlocked(false)

@@ -98,7 +98,7 @@ function AuthSection() {
           codeOf(err) === 'auth-unavailable'
             ? t('home.authUnavailable')
             : !form.dni.includes('@')
-              ? 'No se encontró esa cédula/RIF o la clave no coincide. Puedes usar tu cédula o RIF (sin puntos) como clave si te registraron recientemente; si ya la cambiaste, ingresa con tu correo.'
+              ? 'No se encontró esa cédula/RIF o la clave no coincide. Si te registraron recientemente, la clave inicial son los dígitos de tu cédula/RIF, sin prefijo, puntos ni guiones. Si ya la cambiaste, ingresa con tu correo.'
               : authMessage(err, t) || t('home.loginError')
         )
       } finally {
@@ -156,12 +156,19 @@ function AuthSection() {
         await register(body)
       } catch (err) {
         const code = codeOf(err)
-        setError(
+        const remaining = err?.remainingAttempts
+        const base =
           code === 'auth-unavailable'
             ? t('home.authUnavailable')
-            : code === 'auth/duplicate-id'
-              ? 'Ya existe un registro con esta cédula/RIF. Inicia sesión con tus datos o contacta al administrador.'
-              : authMessage(err, t) || t('home.registerError')
+            : code === 'auth/local-lockout'
+              ? err.message
+              : code === 'auth/duplicate-id'
+                ? 'Ya existe un registro con esta cédula/RIF. Inicia sesión con tus datos o contacta al administrador.'
+                : authMessage(err, t) || t('home.registerError')
+        setError(
+          typeof remaining === 'number' && remaining > 0 && code !== 'auth/local-lockout'
+            ? `${base} Te quedan ${remaining} intento(s).`
+            : base
         )
       } finally {
         setBusy(false)
@@ -184,7 +191,11 @@ function AuthSection() {
     try {
       await login(normalizeDocument(form.dni, form.docType), form.password)
     } catch (err) {
-      setError(authMessage(err, t) || 'No se encontró la cédula/RIF o no se pudo crear la clave.')
+      const remaining = err?.remainingAttempts
+      const base = codeOf(err) === 'auth/local-lockout'
+        ? err.message
+        : authMessage(err, t) || 'No se encontró la cédula/RIF o no se pudo crear la clave.'
+      setError(typeof remaining === 'number' && remaining > 0 ? `${base} Te quedan ${remaining} intento(s).` : base)
     } finally {
       setBusy(false)
     }
@@ -282,6 +293,9 @@ function AuthSection() {
               required
             />
             {error && <p className="form-error">{error}</p>}
+            <p className="auth-hint" style={{ marginTop: '-4px' }}>
+              Por seguridad tienes 3 intentos cada 15 minutos. Después de un error te diré cuántos te quedan.
+            </p>
             <button className="btn btn-primary btn-block" disabled={busy}>
               {busy ? '...' : t('home.loginSubmit')}
             </button>
