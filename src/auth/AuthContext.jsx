@@ -232,6 +232,7 @@ export function AuthProvider({ children }) {
 
     // Login por correo: buscar perfil para probar cédula/RIF como clave inicial.
     if (isEmail) {
+      let emailProfile = null
       let emailProfileUid = null
       try {
         const usersSnap = await get(ref(db, `${DB_ROOT}/users`))
