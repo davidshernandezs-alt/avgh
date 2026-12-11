@@ -64,6 +64,7 @@ import AdminBankConfig from './AdminBankConfig'
 import AdminAffiliationConfig from './AdminAffiliationConfig'
 import AdminAffiliationRequests from './AdminAffiliationRequests'
 import AdminDashboard from './AdminDashboard'
+import AdminAccessAudit from './AdminAccessAudit'
 import TicketModal from '../components/TicketModal'
 import CertificateModal from '../components/CertificateModal'
 import AdminQuestions from '../components/AdminQuestions'
@@ -1718,6 +1719,7 @@ export default function AdminPanel() {
         { id: 'requests', label: t('admin.tabRequests'), Icon: FaClipboardList },
         { id: 'payments', label: t('admin.tabPayments'), Icon: FaMoneyCheckDollar },
         { id: 'members', label: t('admin.tabMembers'), Icon: FaAddressCard },
+        { id: 'accessAudit', label: 'Diagnóstico de accesos', Icon: FaUserCheck },
         { id: 'qr', label: t('admin.tabQR'), Icon: FaQrcode },
         { id: 'qa', label: 'Preguntas', Icon: FaCircleQuestion }
       ]
@@ -1855,6 +1857,8 @@ export default function AdminPanel() {
         <AdminPayments />
       ) : tab === 'members' ? (
         <AdminMembers />
+      ) : tab === 'accessAudit' ? (
+        <AdminAccessAudit />
       ) : tab === 'news' ? (
         <AdminPosts />
       ) : tab === 'qr' ? (

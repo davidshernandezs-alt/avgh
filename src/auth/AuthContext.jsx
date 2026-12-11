@@ -159,6 +159,23 @@ export function AuthProvider({ children }) {
     const passwordLooksLikeDocument = /^[VEJPGCMR][\s-]?[\d][\d\s-]*$/i.test(String(password || '').trim())
     const normalizedPassword = passwordLooksLikeDocument ? passDigits : String(password || '')
     const docDigitsOf = (value) => docDigits(value)
+    const candidateEmailsForProfile = (u) => {
+      const out = []
+      const add = (value) => {
+        const e = String(value || '').trim().toLowerCase()
+        if (e.includes('@') && !out.includes(e)) out.push(e)
+      }
+      add(u?.authEmail)
+      add(u?.email)
+      for (const doc of [u?.dni, u?.cedula, u?.rif]) {
+        const d = docDigits(doc)
+        if (d) {
+          add(`cedula_${d}@avgh.local`)
+          add(`${d}@avgh.local`)
+        }
+      }
+      return out
+    }
     const isBadCredential = (err) => ['auth/wrong-password', 'auth/invalid-credential', 'auth/user-not-found'].includes(codeOf(err))
     const passwordCandidatesFor = (u) => {
       const out = []
@@ -175,12 +192,16 @@ export function AuthProvider({ children }) {
     }
 
     let lastError = null
+    let firebaseTries = 0
+    const MAX_FIREBASE_TRIES = 4
     const signInOnce = async (email, passwords) => {
       const e = String(email || '').trim().toLowerCase()
       if (!e.includes('@')) return null
       const list = Array.isArray(passwords) ? passwords : [passwords]
       for (const pwd of list) {
+        if (firebaseTries >= MAX_FIREBASE_TRIES) return null
         try {
+          firebaseTries += 1
           const cred = await signInWithEmailAndPassword(currentAuth, e, pwd)
           return { cred, email: e }
         } catch (err) {
@@ -211,19 +232,29 @@ export function AuthProvider({ children }) {
 
     // Login por correo: buscar perfil para probar cédula/RIF como clave inicial.
     if (isEmail) {
-      let emailProfile = null
+      let emailProfileUid = null
       try {
         const usersSnap = await get(ref(db, `${DB_ROOT}/users`))
         const allUsers = usersSnap.val() || {}
-        emailProfile = Object.entries(allUsers).find(([, u]) =>
+        const found = Object.entries(allUsers).find(([, u]) =>
           String(u?.email || '').trim().toLowerCase() === cleanId ||
           String(u?.authEmail || '').trim().toLowerCase() === cleanId
-        )?.[1] || null
+        )
+        emailProfile = found?.[1] || null
+        emailProfileUid = found?.[0] || null
       } catch {
         /* ignore */
       }
-      const result = await signInOnce(cleanId, passwordCandidatesFor(emailProfile))
-      if (result) return onSuccess(result)
+      const emails = [cleanId]
+      if (emailProfile) {
+        for (const e of candidateEmailsForProfile(emailProfile)) {
+          if (!emails.includes(e)) emails.push(e)
+        }
+      }
+      for (const e of emails.slice(0, 3)) {
+        const result = await signInOnce(e, passwordCandidatesFor(emailProfile))
+        if (result) return onSuccess(result, emailProfileUid)
+      }
       throw lastError || new Error('auth/wrong-password')
     }
 
@@ -264,17 +295,9 @@ export function AuthProvider({ children }) {
       const realEmail = emails.find((e) => !e.includes('@avgh.local'))
       const primary = realEmail || emails[0]
       if (primary) {
-        const result = await signInOnce(primary, passwordCandidatesFor(profile))
-        if (result) return onSuccess(result, profileUid)
-        // Legacy: solo si Firebase indicó que el correo principal no existe.
-        // Si la clave estuvo mal no probamos otros correos, para no disparar
-        // TOO_MANY_ATTEMPTS_TRY_LATER.
-        if (codeOf(lastError) === 'auth/user-not-found' && !profile.authEmail && !primary.includes('@avgh.local')) {
-          const legacy = emails.find((e) => e.includes('@avgh.local') && e !== primary)
-          if (legacy) {
-            const result2 = await signInOnce(legacy, passwordCandidatesFor(profile))
-            if (result2) return onSuccess(result2, profileUid)
-          }
+        for (const e of candidateEmailsForProfile(profile).slice(0, 3)) {
+          const result = await signInOnce(e, passwordCandidatesFor(profile))
+          if (result) return onSuccess(result, profileUid)
         }
       }
     }

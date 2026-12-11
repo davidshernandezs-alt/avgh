@@ -19,7 +19,9 @@ const errorMap = {
   'auth/network-request-failed': 'auth.noNetwork',
   'auth/too-many-requests': 'auth.tooManyRequests',
   'auth/user-not-found': 'auth.userNotFound',
-  'auth/wrong-password': 'auth.wrongPassword'
+  'auth/wrong-password': 'auth.wrongPassword',
+  'auth/invalid-credential': 'auth.wrongPassword',
+  'auth/local-lockout': 'auth.tooManyRequests'
 }
 
 function codeOf(err) {
@@ -94,13 +96,19 @@ function AuthSection() {
           : normalizeDocument(form.dni, form.docType)
         await login(identifier, form.password)
       } catch (err) {
-        setError(
-          codeOf(err) === 'auth-unavailable'
+        const code = codeOf(err)
+        const remaining = err?.remainingAttempts
+        const base =
+          code === 'auth-unavailable'
             ? t('home.authUnavailable')
-            : !form.dni.includes('@')
-              ? 'No se encontró esa cédula/RIF o la clave no coincide. Si te registraron recientemente, la clave inicial son los dígitos de tu cédula/RIF, sin prefijo, puntos ni guiones. Si ya la cambiaste, ingresa con tu correo.'
-              : authMessage(err, t) || t('home.loginError')
-        )
+            : code === 'auth/local-lockout'
+              ? err.message
+              : !form.dni.includes('@') && code === 'auth/invalid-credential'
+                ? 'La clave no coincide. Si te registraron recientemente, usa los dígitos de tu cédula o RIF sin prefijo, puntos ni guiones; si ya la cambiaste, usa tu clave personalizada.'
+                : authMessage(err, t) || (code === 'auth/invalid-credential' ? 'Correo o clave incorrectos.' : t('home.loginError'))
+        setError(typeof remaining === 'number' && remaining > 0 && code !== 'auth/local-lockout'
+          ? `${base} Te quedan ${remaining} intento(s).`
+          : base)
       } finally {
         setBusy(false)
       }
