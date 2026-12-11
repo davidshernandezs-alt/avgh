@@ -13,7 +13,7 @@ import {
 import { ref, set, update, get, onValue, off } from 'firebase/database'
 import { db, DB_ROOT, getAuthSafe } from '../firebase'
 import { docDigits, documentMatches, normalizeDocument } from '../utils/idDocument'
-import { clearLoginAttempts, formatRetryTime, getLoginAttemptState, registerLoginFailure } from '../utils/loginAttempts'
+import { clearLoginAttempts, getLoginAttemptState, registerLoginFailure } from '../utils/loginAttempts'
 
 const AuthContext = createContext(null)
 
@@ -433,14 +433,8 @@ export function AuthProvider({ children }) {
   }
 
   const login = async (identifier, password) => {
-    const state = getLoginAttemptState(identifier)
-    if (state.blocked) {
-      const err = new Error(`Demasiados intentos. Espera ${formatRetryTime(state.retryAfterMs)} antes de volver a intentar.`)
-      err.code = 'auth/local-lockout'
-      err.retryAfterMs = state.retryAfterMs
-      err.remainingAttempts = 0
-      throw err
-    }
+    // El contador local solo informa, nunca bloquea antes de llamar a Firebase.
+    // Firebase se encarga de bloquear por seguridad si detecta demasiados intentos.
     try {
       const result = await performLogin(identifier, password)
       clearLoginAttempts(identifier)
