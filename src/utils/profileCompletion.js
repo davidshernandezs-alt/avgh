@@ -1,30 +1,57 @@
-export function getMissingProfileFields(profile) {
-  if (!profile) return []
-  const p = profile
-  const isCompany = p.tipoPersona === 'juridico' || (p.afiliado === true && p.tipoAfiliacion === 'corporativo')
-  const missing = []
+function has(value) {
+  return String(value ?? '').trim().length > 0
+}
 
-  const has = (v) => String(v ?? '').trim().length > 0
-  const hasAny = (...vals) => vals.some(has)
+function hasAny(...values) {
+  return values.some(has)
+}
 
-  // Obligatorios/recomendados para todos
-  if (!has(p.nombres)) missing.push('Nombre')
-  if (!has(p.apellidos)) missing.push('Apellido')
-  if (!hasAny(p.dni, p.cedula, p.rif)) missing.push('Cédula/Documento')
-  if (!has(p.email)) missing.push('Correo')
-  if (!hasAny(p.telefono, p.telefonoCelular)) missing.push('Teléfono')
+function isCompanyProfile(p) {
+  return p?.tipoPersona === 'juridico' || (p?.afiliado === true && p?.tipoAfiliacion === 'corporativo')
+}
 
-  // Obligatorios para empresa/jurídico/corporativo
-  if (isCompany) {
-    if (!hasAny(p.nombreEmpresa, p.empresa)) missing.push('Nombre de empresa')
-    if (!has(p.rif)) missing.push('RIF')
-    if (!has(p.direccionFiscal)) missing.push('Dirección fiscal')
-    if (!has(p.telefonoEmpresa)) missing.push('Teléfono de empresa')
-    if (!has(p.contactoFacturaNombre)) missing.push('Contacto de factura (nombre)')
-    if (!has(p.contactoFacturaEmail)) missing.push('Contacto de factura (correo)')
+function getRequiredFields(profile) {
+  const p = profile || {}
+  const fields = [
+    { label: 'Nombre', ok: has(p.nombres) },
+    { label: 'Apellido', ok: has(p.apellidos) },
+    { label: 'Cédula/Documento', ok: hasAny(p.dni, p.cedula, p.rif) },
+    { label: 'Correo', ok: has(p.email) },
+    { label: 'Teléfono', ok: hasAny(p.telefono, p.telefonoCelular) }
+  ]
+
+  if (isCompanyProfile(p)) {
+    fields.push(
+      { label: 'Nombre de empresa', ok: hasAny(p.nombreEmpresa, p.empresa) },
+      { label: 'RIF', ok: has(p.rif) },
+      { label: 'Dirección fiscal', ok: has(p.direccionFiscal) },
+      { label: 'Teléfono de empresa', ok: has(p.telefonoEmpresa) },
+      { label: 'Contacto de factura (nombre)', ok: has(p.contactoFacturaNombre) },
+      { label: 'Contacto de factura (correo)', ok: has(p.contactoFacturaEmail) }
+    )
   }
 
-  return missing
+  return fields
+}
+
+export function getMissingProfileFields(profile) {
+  return getRequiredFields(profile).filter((f) => !f.ok).map((f) => f.label)
+}
+
+export function getProfileCompletion(profile) {
+  const fields = getRequiredFields(profile)
+  const missing = fields.filter((f) => !f.ok).map((f) => f.label)
+  const total = fields.length
+  const completed = total - missing.length
+  const percent = total ? Math.round((completed / total) * 100) : 100
+  const criticalLabels = ['Cédula/Documento', 'RIF', 'Correo']
+  const criticalMissing = missing.filter((label) => criticalLabels.includes(label))
+  const missingMajority = total > 0 && completed < total / 2
+
+  let status = 'complete'
+  if (missing.length > 0) status = criticalMissing.length > 0 || missingMajority ? 'critical' : 'partial'
+
+  return { percent, total, completed, missing, criticalMissing, status }
 }
 
 export function isProfileIncomplete(profile) {

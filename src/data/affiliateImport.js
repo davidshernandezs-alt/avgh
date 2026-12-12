@@ -13,6 +13,12 @@ const lower = (v) => norm(v).toLowerCase()
 const keyOf = (v) => lower(v).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '')
 const digits = (v) => String(v ?? '').replace(/\D/g, '')
 
+// Clave inicial por tipo de persona: natural = cédula, jurídico = RIF.
+export function passwordIdFor({ dni, rif, tipoPersona, plan }) {
+  const esJuridico = tipoPersona === 'juridico' || plan === 'corporativo'
+  return (esJuridico ? digits(rif) : digits(dni)) || digits(dni) || digits(rif)
+}
+
 function primerEmail(valor) {
   const texto = lower(valor).replace(/[,;]/g, ' ')
   const match = texto.match(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/)
@@ -134,7 +140,8 @@ function normalizarFila({ headers, values }) {
 export async function createAffiliateManually({
   nombres, apellidos, dni, email, telefono, plan, empresa, rif, cargo
 }) {
-  const id = digits(dni) || digits(rif)
+  const esCorporativo = plan === 'corporativo'
+  const id = passwordIdFor({ dni, rif, tipoPersona: esCorporativo ? 'juridico' : 'natural', plan })
   if (!id) throw new Error('Indica la cédula o el RIF.')
   const emailFinal = String(email || '').trim().toLowerCase() || `cedula_${id}@avgh.local`
   const auth = getAuth(importApp)
@@ -156,7 +163,6 @@ export async function createAffiliateManually({
     }
   }
 
-  const esCorporativo = plan === 'corporativo'
   const perfil = {
     nombres: String(nombres || '').toUpperCase(),
     apellidos: String(apellidos || '').toUpperCase(),
@@ -237,7 +243,7 @@ export async function registerManualUser({
   responsableNombre = '', responsableTelefono = '', cargo = '',
   afiliado = false, tipoAfiliacion = '', planAfiliacion = ''
 }) {
-  const id = digits(dni) || digits(rif)
+  const id = passwordIdFor({ dni, rif, tipoPersona, plan: tipoAfiliacion || planAfiliacion })
   if (!id) throw new Error('Indica la cédula o el RIF.')
   const emailFinal = String(email || '').trim().toLowerCase() || `cedula_${id}@avgh.local`
   const auth = getAuth(importApp)
@@ -331,7 +337,12 @@ export async function importarAfiliados({ arrayBuffer, actualizarExistentes = fa
         }
       }
 
-      const idCuenta = p.dni || digits(p.rif) || `sinci${Date.now()}${Math.floor(Math.random() * 1000)}`
+      const idCuenta = passwordIdFor({
+        dni: p.dni,
+        rif: p.rif,
+        tipoPersona: p.tipoPersona,
+        plan: p.plan
+      }) || `sinci${Date.now()}${Math.floor(Math.random() * 1000)}`
       const emailFinal = p.email || `cedula_${idCuenta}@avgh.local`
       if (!uid) {
         try {

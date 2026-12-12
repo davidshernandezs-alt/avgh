@@ -4,6 +4,7 @@ import { ref, get, update } from 'firebase/database'
 import { createUserWithEmailAndPassword, getAuth } from 'firebase/auth'
 import { db, DB_ROOT, firebaseConfig } from '../firebase'
 import { createInscription } from './useData'
+import { passwordIdFor } from './affiliateImport'
 
 // App secundaria para crear cuentas sin desloguear al admin que está importando.
 const IMPORT_APP_NAME = 'avgh-import'
@@ -264,7 +265,12 @@ export async function importarExcelInscritos({ arrayBuffer, actividad, onProgres
 
       const dniParaCuenta = p.dni || `sinci${Date.now()}${Math.floor(Math.random() * 1000)}`
       const emailFinal = p.email || `${dniParaCuenta}@avgh.local`
-      const passwordInicial = p.dni || dniParaCuenta
+      const passwordInicial = passwordIdFor({
+        dni: p.dni,
+        rif: p.rif,
+        tipoPersona: p.planAfiliacion === 'corporativo' ? 'juridico' : 'natural',
+        plan: p.planAfiliacion
+      }) || dniParaCuenta
       if (!uid) {
         // Crear cuenta con clave = cédula (o uid temporal si no tiene cédula)
         try {

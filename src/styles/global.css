@@ -1458,6 +1458,71 @@ textarea {
   box-shadow: var(--shadow-sm);
 }
 
+.profile-completion-ring {
+  position: relative;
+  width: 78px;
+  height: 78px;
+  flex: 0 0 78px;
+  border-radius: 999px;
+  padding: 4px;
+  background: conic-gradient(var(--ring-color) var(--ring-pct), #e5e7eb 0);
+  display: grid;
+  place-items: center;
+}
+
+.profile-completion-ring-inner {
+  width: 100%;
+  height: 100%;
+  border-radius: 999px;
+  background: #fff;
+  display: grid;
+  place-items: center;
+  padding: 2px;
+}
+
+.profile-completion-ring .avatar {
+  width: 60px;
+  height: 60px;
+  border-width: 2px;
+}
+
+.profile-completion-ring-label {
+  position: absolute;
+  right: -8px;
+  bottom: -4px;
+  min-width: 34px;
+  padding: 2px 5px;
+  border-radius: 999px;
+  background: var(--ring-color);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 800;
+  text-align: center;
+  box-shadow: var(--shadow-sm);
+}
+
+.profile-completion-ring-dot {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  background: #dc2626;
+  border: 2px solid #fff;
+}
+
+.profile-completion-text {
+  display: inline-block;
+  margin-top: 4px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.profile-completion-text.ring-complete { color: #16a34a; }
+.profile-completion-text.ring-partial { color: #b45309; }
+.profile-completion-text.ring-critical { color: #dc2626; }
+
 .profile-info {
   flex: 1;
   min-width: 0;

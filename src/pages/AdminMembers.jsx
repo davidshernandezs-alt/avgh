@@ -54,6 +54,16 @@ const BILLING_FIELDS = [
 
 const hasBilling = (u) => BILLING_FIELDS.some(([key]) => Boolean(u?.[key]))
 
+function recommendedDuplicate(arr) {
+  return [...arr].sort((a, b) => {
+    const ma = getMissingProfileFields(a).length
+    const mb = getMissingProfileFields(b).length
+    if (ma !== mb) return ma - mb
+    if (Boolean(a?.codigoAfiliado) !== Boolean(b?.codigoAfiliado)) return a?.codigoAfiliado ? -1 : 1
+    return Number(a?.fechaRegistro || 0) - Number(b?.fechaRegistro || 0)
+  })[0]
+}
+
 function InvoiceBadge({ estado }) {
   const pagada = estado === 'completada'
   return (
@@ -88,6 +98,9 @@ export default function AdminMembers() {
   const [affModal, setAffModal] = useState(null) // { member, mode }
   const [affForm, setAffForm] = useState({})
   const [affMsg, setAffMsg] = useState('')
+  const [showDuplicates, setShowDuplicates] = useState(false)
+  const [keepByGroup, setKeepByGroup] = useState({})
+  const [dupMsg, setDupMsg] = useState('')
   const fileInputRef = useRef(null)
   const PAGE_SIZE = 9
 
@@ -109,7 +122,16 @@ export default function AdminMembers() {
         map.get(k).push(u)
       })
     })
-    return Array.from(map.entries()).filter(([, arr]) => arr.length > 1).map(([key, arr]) => ({ key, arr }))
+    const seen = new Set()
+    return Array.from(map.entries())
+      .filter(([, arr]) => arr.length > 1)
+      .map(([key, arr]) => ({ key, arr }))
+      .filter((g) => {
+        const signature = g.arr.map((u) => u.uid).sort().join('|')
+        if (seen.has(signature)) return false
+        seen.add(signature)
+        return true
+      })
   })()
   const list = members.filter((u) => {
     const matchTipo =
@@ -256,6 +278,28 @@ export default function AdminMembers() {
     }
   }
 
+  const deleteDuplicateGroup = async (g) => {
+    const keepUid = keepByGroup[g.key] || recommendedDuplicate(g.arr)?.uid
+    const keep = g.arr.find((u) => u.uid === keepUid)
+    const toDelete = g.arr.filter((u) => u.uid !== keepUid)
+    if (!keep || !toDelete.length) {
+      setDupMsg('⚠️ Selecciona qué registro deseas conservar.')
+      return
+    }
+    if (!window.confirm(`Se conservará: ${clientName(keep)}.\nSe eliminarán ${toDelete.length} duplicado(s): ${toDelete.map(clientName).join(', ')}.\n\nEsto también elimina sus inscripciones y facturas. ¿Continuar?`)) return
+    setBusy('duplicates')
+    setDupMsg('')
+    try {
+      for (const u of toDelete) await deleteUserAccount(u.uid)
+      setDupMsg(`✅ Eliminados ${toDelete.length} duplicado(s). Se conservó ${clientName(keep)}.`)
+      setKeepByGroup((p) => ({ ...p, [g.key]: keepUid }))
+    } catch {
+      setDupMsg('❌ No se pudieron eliminar los duplicados.')
+    } finally {
+      setBusy(null)
+    }
+  }
+
   const run = async (uid, confirmKey, fields) => {
     if (!window.confirm(t(confirmKey))) return
     setBusy(uid)
@@ -366,7 +410,15 @@ export default function AdminMembers() {
         {duplicateGroups.length > 0 && (
           <div style={{ marginBottom: '14px', padding: '12px 14px', border: '1px solid #fca5a5', borderLeft: '4px solid #ef4444', borderRadius: '10px', background: '#fef2f2', color: '#7f1d1d' }}>
             <strong>⚠️ Se detectaron {duplicateGroups.length} posible(s) duplicado(s) (misma cédula/RIF/correo).</strong>
-            <div style={{ fontSize: '13px', marginTop: '4px' }}>Revisa estos registros antes de eliminar: conserva el correcto y elimina el duplicado desde “Ver/Eliminar”.</div>
+            <div style={{ fontSize: '13px', marginTop: '4px' }}>Revisa estos registros antes de eliminar. Puedes conservar el correcto y borrar los demás desde “Gestionar duplicados”.</div>
+            <div style={{ marginTop: '8px' }}>
+              <button
+                className="btn btn-outline btn-sm"
+                onClick={() => setShowDuplicates((v) => !v)}
+              >
+                {showDuplicates ? 'Ocultar duplicados' : 'Gestionar duplicados'}
+              </button>
+            </div>
             <ul style={{ margin: '8px 0 0', paddingLeft: '18px', fontSize: '13px' }}>
               {duplicateGroups.slice(0, 6).map((g) => (
                 <li key={g.key}>
@@ -375,6 +427,44 @@ export default function AdminMembers() {
               ))}
               {duplicateGroups.length > 6 && <li>y {duplicateGroups.length - 6} más...</li>}
             </ul>
+          </div>
+        )}
+
+        {showDuplicates && duplicateGroups.length > 0 && (
+          <div style={{ marginBottom: '14px', border: '1px solid #fca5a5', borderRadius: '10px', padding: '12px', background: '#fff' }}>
+            <h4 style={{ fontSize: '14px', marginBottom: '6px' }}>Duplicados detectados</h4>
+            {dupMsg && <p className="form-success">{dupMsg}</p>}
+            {duplicateGroups.map((g) => {
+              const recommended = recommendedDuplicate(g.arr)?.uid
+              const keepUid = keepByGroup[g.key] || recommended
+              return (
+                <div key={g.key} style={{ borderTop: '1px solid #eee', padding: '10px 0' }}>
+                  <div style={{ fontSize: '13px', fontWeight: 700, marginBottom: '6px' }}>
+                    {g.key.replace('dni:', 'Cédula: ').replace('rif:', 'RIF: ').replace('email:', 'Correo: ')}
+                    {recommended && <span className="badge badge-activo" style={{ marginLeft: '6px' }}>Recomendado</span>}
+                  </div>
+                  {g.arr.map((u) => (
+                    <label key={u.uid} style={{ display: 'flex', gap: '8px', alignItems: 'center', fontSize: '13px', padding: '3px 0' }}>
+                      <input
+                        type="radio"
+                        name={`dup-${g.key}`}
+                        checked={keepUid === u.uid}
+                        onChange={() => setKeepByGroup((p) => ({ ...p, [g.key]: u.uid }))}
+                      />
+                      <span><strong>{clientName(u)}</strong> · {u.email || 'sin correo'} · {u.dni || u.cedula || u.rif || ''} {u.fechaRegistro ? `· ${formatDate(u.fechaRegistro, lang)}` : ''}</span>
+                    </label>
+                  ))}
+                  <button
+                    className="btn btn-danger-outline btn-sm"
+                    style={{ marginTop: '8px' }}
+                    disabled={busy === 'duplicates'}
+                    onClick={() => deleteDuplicateGroup(g)}
+                  >
+                    <FaTrash /> Eliminar duplicados de este grupo
+                  </button>
+                </div>
+              )
+            })}
           </div>
         )}
 

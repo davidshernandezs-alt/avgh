@@ -19,10 +19,12 @@ import { db, DB_ROOT } from '../firebase'
 import { useLang } from '../i18n'
 import { useActivities, useAllUsers, useAllInscripciones, useAllFacturas, createInscriptionWithCapacity, useSurveyResponses, saveUserCertificate } from '../data/useData'
 import { registerManualUser } from '../data/affiliateImport'
+import { createAccessAccount, repairUserAccess } from '../utils/accessTest'
 import { SURVEY_QUESTIONS } from '../data/survey'
 import { localize } from '../utils/localized'
 import { formatDate } from '../components/ActivityCard'
 import { playBeep } from '../utils/beep'
+import { documentMatches } from '../utils/idDocument'
 import { CURRENCY } from '../config'
 import CertificateModal, { LinesEditor } from '../components/CertificateModal'
 import AdminAnalytics from '../components/AdminAnalytics'
@@ -372,15 +374,36 @@ export default function AdminDashboard() {
       const act = actividades.find((a) => a.id === targetActId)
       const esGratis = ['exonerado', 'invitado', 'junta', 'facilitador'].includes(manualForm.tipoAsistente)
       const pagado = esGratis || manualForm.pagado
+      const cleanDni = String(manualForm.dni || '').replace(/\D/g, '')
+      const existing = users.find((u) =>
+        documentMatches(u?.dni, cleanDni) || documentMatches(u?.cedula, cleanDni) ||
+        (manualForm.email && String(u?.email || '').trim().toLowerCase() === manualForm.email.trim().toLowerCase())
+      )
+      let uid
+      let authEmail
+      if (existing) {
+        const reparado = await repairUserAccess(existing)
+        if (!reparado.ok) throw new Error(reparado.error || 'No se pudo crear la cuenta de acceso.')
+        uid = reparado.uid || existing.uid
+        authEmail = reparado.email || existing.authEmail || existing.email
+      } else {
+        const cuenta = await createAccessAccount({
+          email: manualForm.email || '',
+          password: cleanDni,
+          id: cleanDni
+        })
+        uid = cuenta.uid
+        authEmail = cuenta.email
+      }
       const fakeUser = {
         nombres: manualForm.nombres,
         apellidos: manualForm.apellidos || '',
-        email: manualForm.email || `${manualForm.dni}@avgh.local`,
+        email: authEmail || manualForm.email || `${manualForm.dni}@avgh.local`,
+        authEmail,
         dni: manualForm.dni
       }
-      const uid = `manual_${String(manualForm.dni || '').replace(/\D/g, '') || Date.now()}`
       const esAfiliado = ['afiliado'].includes(manualForm.tipoAsistente)
-      await set(ref(db, `${DB_ROOT}/users/${uid}`), {
+      await update(ref(db, `${DB_ROOT}/users/${uid}`), {
         ...fakeUser,
         rol: 'member',
         tipoPersona: 'natural',

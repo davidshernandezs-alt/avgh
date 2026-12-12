@@ -26,7 +26,8 @@ import SurveyModal from '../components/SurveyModal'
 import UserQuestions from '../components/UserQuestions'
 import { formatDate } from '../components/ActivityCard'
 import AttachmentButtons from '../components/AttachmentButtons'
-import { getMissingProfileFields } from '../utils/profileCompletion'
+import { getMissingProfileFields, getProfileCompletion } from '../utils/profileCompletion'
+import ProfileCompletionRing from '../components/ProfileCompletionRing'
 import { CURRENCY } from '../config'
 import { fileToStorable } from '../utils/files'
 import { getReceipt, isPdfUrl, viewReceipt, downloadReceipt } from '../utils/receiptFile'
@@ -303,6 +304,7 @@ export default function Profile() {
   const empresaNombre = profile?.nombreEmpresa || profile?.empresa || ''
   const esAfiliadoActivo = profile?.afiliado === true && !profile?.bloqueado
   const missingProfileFields = getMissingProfileFields(profile)
+  const profileCompletion = getProfileCompletion(profile)
   const asambleasActivas = actividades.filter((a) => {
     if (a.tipo !== 'asamblea') return false
     const ts = a.fechaInicio ? Number(a.fechaInicio) : null
@@ -448,16 +450,21 @@ export default function Profile() {
       <section className="profile-card">
         <div className="profile-banner" />
         <div className="profile-row">
-          <div className="avatar">
-            {profile?.foto ? (
-              <img src={profile.foto} alt={fullName} className="avatar-img" />
-            ) : (
-              `${(profile?.nombres?.[0] || '')}${(profile?.apellidos?.[0] || '')}`.toUpperCase()
-            )}
-          </div>
+          <ProfileCompletionRing profile={profile}>
+            <div className="avatar">
+              {profile?.foto ? (
+                <img src={profile.foto} alt={fullName} className="avatar-img" />
+              ) : (
+                `${(profile?.nombres?.[0] || '')}${(profile?.apellidos?.[0] || '')}`.toUpperCase()
+              )}
+            </div>
+          </ProfileCompletionRing>
           <div className="profile-info">
             <h2>{fullName || user?.email}</h2>
             <p>{profile?.email || user?.email}</p>
+            <span className={`profile-completion-text ring-${profileCompletion.status}`}>
+              {profileCompletion.status === 'complete' ? 'Datos completos' : profileCompletion.status === 'critical' ? 'Faltan datos críticos' : 'Datos parciales'} · {profileCompletion.percent}%
+            </span>
             {profile?.codigoAfiliado && <span className="badge-member">Código: {profile.codigoAfiliado}</span>}
             {profile?.afiliado && <span className="badge-member">{t('profile.member')}</span>}
           </div>
