@@ -172,7 +172,9 @@ function AuthSection() {
               ? err.message
               : code === 'auth/duplicate-id'
                 ? 'Ya existe un registro con esta cédula/RIF. Inicia sesión con tus datos o contacta al administrador.'
-                : authMessage(err, t) || t('home.registerError')
+                : code === 'auth/duplicate-email'
+                  ? 'Este correo ya está registrado. Usa otro correo o inicia sesión.'
+                  : authMessage(err, t) || t('home.registerError')
         setError(
           typeof remaining === 'number' && remaining > 0 && code !== 'auth/local-lockout'
             ? `${base} Te quedan ${remaining} intento(s).`

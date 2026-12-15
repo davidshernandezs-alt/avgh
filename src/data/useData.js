@@ -982,8 +982,10 @@ export async function deletePregunta(actividadId, preguntaId) {
 }
 
 export async function submitSurvey({ uid, actividadId, actividadTitulo, respuestas, comentarios, user }) {
-  if (!uid || !actividadId) throw new Error('Faltan datos de la encuesta')
+  if (!uid || !actividadId) throw new Error('Falta la sesión o el evento de la encuesta.')
   const fecha = Date.now()
+  const safeRespuestas = JSON.parse(JSON.stringify(respuestas || {}))
+  const safeComentarios = JSON.parse(JSON.stringify(comentarios || {}))
   const updates = {
     [`${DB_ROOT}/encuestas/${actividadId}/${uid}`]: {
       uid,
@@ -995,8 +997,8 @@ export async function submitSurvey({ uid, actividadId, actividadTitulo, respuest
         email: user?.email || '',
         dni: user?.dni || ''
       },
-      respuestas,
-      comentarios,
+      respuestas: safeRespuestas,
+      comentarios: safeComentarios,
       fecha
     },
     [`${DB_ROOT}/inscripciones/${uid}/${actividadId}/encuestaCompletada`]: true,

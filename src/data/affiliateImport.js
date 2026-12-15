@@ -150,7 +150,10 @@ export async function createAffiliateManually({
   const uidExistente = Object.entries(users).find(([, u]) =>
     (dni && digits(u?.dni || u?.cedula) === digits(dni)) ||
     (rif && String(u?.rif || '').toUpperCase() === String(rif).toUpperCase()) ||
-    (email && String(u?.email || '').toLowerCase() === emailFinal)
+    (email && (
+      String(u?.email || '').trim().toLowerCase() === emailFinal ||
+      String(u?.authEmail || '').trim().toLowerCase() === emailFinal
+    ))
   )?.[0]
 
   let uid = uidExistente
@@ -253,7 +256,10 @@ export async function registerManualUser({
   const existing = Object.entries(users).find(([, u]) =>
     (dni && digits(u?.dni || u?.cedula) === digits(dni)) ||
     (rif && String(u?.rif || '').toUpperCase() === String(rif).toUpperCase()) ||
-    (email && String(u?.email || '').toLowerCase() === emailFinal)
+    (email && (
+      String(u?.email || '').trim().toLowerCase() === emailFinal ||
+      String(u?.authEmail || '').trim().toLowerCase() === emailFinal
+    ))
   )
   if (existing) {
     const err = new Error('Este usuario ya está registrado.')

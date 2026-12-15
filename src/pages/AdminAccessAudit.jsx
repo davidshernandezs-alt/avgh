@@ -48,7 +48,10 @@ export default function AdminAccessAudit() {
     let out = users
     if (q) {
       out = out.filter((u) =>
-        [clientName(u), u.email, u.dni, u.cedula, u.rif, u.authEmail].some((v) => String(v || '').toLowerCase().includes(q))
+        [
+          clientName(u), u.nombres, u.apellidos, u.nombreEmpresa, u.empresa,
+          u.email, u.authEmail, u.dni, u.cedula, u.rif, u.codigoAfiliado
+        ].some((v) => String(v || '').toLowerCase().includes(q))
       )
     }
     if (viewFilter === 'failed') out = out.filter((u) => results[u.uid] && !results[u.uid]?.ok && !results[u.uid]?.testing)

@@ -26,9 +26,28 @@ export function normalizeDocument(value, type = 'V') {
   return `${code}-${docDigits(raw)}`
 }
 
-// Compara documentos por sus dígitos (acepta V-1234, 1234 o V1234).
+// Compara documentos por su valor numérico: acepta V-1234, 1234, J-0034 y 34.
 export function documentMatches(value, candidate) {
-  const a = docDigits(value)
-  const b = docDigits(candidate)
+  const normalize = (v) => docDigits(v).replace(/^0+/, '')
+  const a = normalize(value)
+  const b = normalize(candidate)
   return a.length > 0 && a === b
+}
+
+// Claves iniciales posibles para un documento: con prefijo, con ceros y sin ceros.
+export function documentPasswordCandidates(value) {
+  const out = []
+  const add = (v) => {
+    const text = String(v || '')
+    if (text && !out.includes(text)) out.push(text)
+  }
+  const raw = String(value || '').trim()
+  const digitsValue = docDigits(raw)
+  add(raw)
+  if (digitsValue) {
+    add(digitsValue)
+    add(String(Number(digitsValue)))
+  }
+  if (raw && /^[A-Za-z]/.test(raw)) add(normalizeDocument(raw))
+  return out
 }

@@ -68,17 +68,28 @@ export default function AdminSurveyEditor() {
       setMsg('Selecciona un evento.')
       return
     }
+    const bad = questions.find((q) => !q?.id || !String(q?.text || '').trim() || !Array.isArray(q?.options) || q.options.length < 2)
+    if (bad) {
+      setMsg('Revisa las preguntas: cada una debe tener texto y al menos 2 opciones.')
+      return
+    }
     setBusy(true)
     setMsg('')
     try {
-      await set(ref(db, `${DB_ROOT}/config/encuestas/${actividadId}`), {
+      const config = JSON.parse(JSON.stringify({
         questions,
         openQuestions,
         actualizadoEn: Date.now()
-      })
+      }))
+      await set(ref(db, `${DB_ROOT}/config/encuestas/${actividadId}`), config)
       setMsg('✅ Encuesta guardada para este evento.')
-    } catch {
-      setMsg('❌ No se pudo guardar la encuesta.')
+    } catch (err) {
+      const code = String(err?.code || err?.message || '')
+      const detail = code.includes('permission') || code.includes('denied')
+        ? ' Firebase no permitió guardar. Revisa que estés logueado como admin y las reglas.'
+        : ''
+      setMsg(`❌ No se pudo guardar la encuesta.${detail}`)
+      console.error(err)
     } finally {
       setBusy(false)
     }

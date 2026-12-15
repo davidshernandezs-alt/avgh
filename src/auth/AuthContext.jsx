@@ -12,7 +12,7 @@ import {
 } from 'firebase/auth'
 import { ref, set, update, get, onValue, off } from 'firebase/database'
 import { db, DB_ROOT, getAuthSafe } from '../firebase'
-import { docDigits, documentMatches, normalizeDocument } from '../utils/idDocument'
+import { docDigits, documentMatches, documentPasswordCandidates, normalizeDocument } from '../utils/idDocument'
 import { clearLoginAttempts, getLoginAttemptState, registerLoginFailure } from '../utils/loginAttempts'
 
 const AuthContext = createContext(null)
@@ -170,6 +170,9 @@ export function AuthProvider({ children }) {
       for (const doc of [u?.dni, u?.cedula, u?.rif]) {
         const d = docDigits(doc)
         if (d) {
+          if (u?.tipoPersona === 'juridico' || /corporativo/i.test(String(u?.tipoAfiliacion || u?.planAfiliacion || ''))) {
+            add(`rif_${d}@avgh.local`)
+          }
           add(`cedula_${d}@avgh.local`)
           add(`${d}@avgh.local`)
         }
@@ -185,10 +188,10 @@ export function AuthProvider({ children }) {
       }
       add(normalizedPassword)
       if (u && passDigits.length >= 4) {
-        const docs = [...new Set([u?.dni, u?.cedula, u?.rif].map(docDigitsOf).filter(Boolean))]
-        if (docs.includes(passDigits)) docs.forEach(add)
+        const docs = [u?.dni, u?.cedula, u?.rif].flatMap(documentPasswordCandidates).filter(Boolean)
+        if (docs.some((d) => docDigits(d) === passDigits || Number(d) === Number(passDigits))) docs.forEach(add)
       }
-      return out.slice(0, 2)
+      return out.slice(0, 4)
     }
 
     let lastError = null
@@ -212,20 +215,82 @@ export function AuthProvider({ children }) {
       }
       return null
     }
+    const moveProfileToAuthUid = async (profileUid, emailUsed) => {
+      const authUid = currentAuth.currentUser?.uid
+      if (!authUid || !profileUid || authUid === profileUid) return
+      const [targetSnap, sourceSnap] = await Promise.all([
+        get(ref(db, `${DB_ROOT}/users/${authUid}`)),
+        get(ref(db, `${DB_ROOT}/users/${profileUid}`))
+      ])
+      const target = targetSnap.val() || {}
+      const source = sourceSnap.val() || {}
+      if (target?.rol === 'admin' || source?.rol === 'admin') return
+      const updates = {}
+
+      for (const node of ['inscripciones', 'facturas', 'certificados']) {
+        const snap = await get(ref(db, `${DB_ROOT}/${node}/${profileUid}`))
+        const data = snap.val()
+        if (!data) continue
+        for (const [key, value] of Object.entries(data)) {
+          updates[`${DB_ROOT}/${node}/${authUid}/${key}`] = value
+          updates[`${DB_ROOT}/${node}/${profileUid}/${key}`] = null
+        }
+      }
+
+      const encSnap = await get(ref(db, `${DB_ROOT}/encuestas`))
+      const encuestas = encSnap.val() || {}
+      for (const [actividadId, byUid] of Object.entries(encuestas)) {
+        if (!byUid?.[profileUid]) continue
+        updates[`${DB_ROOT}/encuestas/${actividadId}/${authUid}`] = byUid[profileUid]
+        updates[`${DB_ROOT}/encuestas/${actividadId}/${profileUid}`] = null
+      }
+
+      updates[`${DB_ROOT}/users/${authUid}`] = {
+        ...target,
+        ...source,
+        authEmail: emailUsed || source.authEmail || target.authEmail || '',
+        onboardingCompleted: true,
+        uidOrigen: profileUid
+      }
+      updates[`${DB_ROOT}/users/${profileUid}`] = null
+      await update(ref(db, '/'), updates)
+    }
+
+    const scoreProfiles = async (candidates) => {
+      if (!candidates?.length) return null
+      let best = null
+      let bestScore = -1
+      for (const [uid, u] of candidates) {
+        let score = 0
+        try {
+          const [insSnap, certSnap] = await Promise.all([
+            get(ref(db, `${DB_ROOT}/inscripciones/${uid}`)),
+            get(ref(db, `${DB_ROOT}/certificados/${uid}`))
+          ])
+          score += Object.keys(insSnap.val() || {}).length * 10
+          score += Object.keys(certSnap.val() || {}).length * 5
+        } catch {
+          /* ignore */
+        }
+        if (u?.afiliado === true) score += 1
+        if (score > bestScore) {
+          bestScore = score
+          best = { uid, profile: u }
+        }
+      }
+      return best
+    }
+
     const onSuccess = async (result, profileUid) => {
+      if (profileUid) {
+        await moveProfileToAuthUid(profileUid, result?.email)
+      }
       if (!isEmail) {
         await migrateLegacyData({
           toUid: currentAuth.currentUser?.uid,
           dni: cleanDni,
           fromUids: [`emp_${cleanDni}`]
         })
-      }
-      if (profileUid && result?.email) {
-        try {
-          await update(ref(db, `${DB_ROOT}/users/${profileUid}`), { authEmail: result.email })
-        } catch {
-          /* ignore */
-        }
       }
       return result.cred
     }
@@ -237,12 +302,13 @@ export function AuthProvider({ children }) {
       try {
         const usersSnap = await get(ref(db, `${DB_ROOT}/users`))
         const allUsers = usersSnap.val() || {}
-        const found = Object.entries(allUsers).find(([, u]) =>
+        const matches = Object.entries(allUsers).filter(([, u]) =>
           String(u?.email || '').trim().toLowerCase() === cleanId ||
           String(u?.authEmail || '').trim().toLowerCase() === cleanId
         )
-        emailProfile = found?.[1] || null
-        emailProfileUid = found?.[0] || null
+        const best = await scoreProfiles(matches)
+        emailProfile = best?.profile || null
+        emailProfileUid = best?.uid || null
       } catch {
         /* ignore */
       }
@@ -267,32 +333,18 @@ export function AuthProvider({ children }) {
     try {
       const usersSnap = await get(ref(db, `${DB_ROOT}/users`))
       const allUsers = usersSnap.val() || {}
-      for (const [uid, u] of Object.entries(allUsers)) {
-        if (documentMatches(u?.dni, cleanDni) || documentMatches(u?.cedula, cleanDni) || documentMatches(u?.rif, cleanDni)) {
-          profileUid = uid
-          profile = u
-          break
-        }
-      }
+      const matches = Object.entries(allUsers).filter(([, u]) =>
+        documentMatches(u?.dni, cleanDni) || documentMatches(u?.cedula, cleanDni) || documentMatches(u?.rif, cleanDni)
+      )
+      const best = await scoreProfiles(matches)
+      profileUid = best?.uid || null
+      profile = best?.profile || null
     } catch {
       /* ignore db read errors if rules block it */
     }
 
     if (profile) {
-      const emails = []
-      const addEmail = (value) => {
-        const e = String(value || '').trim().toLowerCase()
-        if (e.includes('@') && !emails.includes(e)) emails.push(e)
-      }
-      addEmail(profile.authEmail)
-      addEmail(profile.email)
-      for (const doc of [profile.dni, profile.cedula, profile.rif]) {
-        const d = docDigits(doc)
-        if (d) {
-          addEmail(`cedula_${d}@avgh.local`)
-          addEmail(`${d}@avgh.local`)
-        }
-      }
+      const emails = candidateEmailsForProfile(profile)
       const realEmail = emails.find((e) => !e.includes('@avgh.local'))
       const primary = realEmail || emails[0]
       if (primary) {
@@ -455,15 +507,24 @@ export function AuthProvider({ children }) {
     const cleanDni = (dni || '').trim().replace(/\D/g, '')
     const userEmail = (email || '').trim().toLowerCase() || `cedula_${cleanDni}@avgh.local`
 
-    // Evitar duplicados: si ya existe un perfil con la misma cédula/RIF, no crear otro.
+    const usersSnap = await get(ref(db, `${DB_ROOT}/users`))
+    const users = usersSnap.val() || {}
+    const cleanUserEmail = String(userEmail || '').trim().toLowerCase()
+
+    // Evitar duplicados: si ya existe un perfil con la misma cédula/RIF o correo, no crear otro.
+    const existingEmail = Object.entries(users).find(([, u]) =>
+      String(u?.email || '').trim().toLowerCase() === cleanUserEmail ||
+      String(u?.authEmail || '').trim().toLowerCase() === cleanUserEmail
+    )
+    if (existingEmail) {
+      const err = new Error('Este correo ya está registrado. Usa otro correo o inicia sesión.')
+      err.code = 'auth/duplicate-email'
+      throw err
+    }
     if (cleanDni) {
-      const usersSnap = await get(ref(db, `${DB_ROOT}/users`))
-      const users = usersSnap.val() || {}
-      const existing = Object.entries(users).find(([, u]) => {
-        const uDni = String(u?.dni || u?.cedula || '').replace(/\D/g, '')
-        const uRif = String(u?.rif || '').replace(/\D/g, '')
-        return (uDni && uDni === cleanDni) || (uRif && uRif === cleanDni)
-      })
+      const existing = Object.entries(users).find(([, u]) =>
+        documentMatches(u?.dni, cleanDni) || documentMatches(u?.cedula, cleanDni) || documentMatches(u?.rif, cleanDni)
+      )
       if (existing) {
         const err = new Error('Ya existe un registro con esta cédula/RIF. Inicia sesión o solicita apoyo al administrador.')
         err.code = 'auth/duplicate-id'
@@ -476,34 +537,9 @@ export function AuthProvider({ children }) {
       cred = await createUserWithEmailAndPassword(currentAuth, userEmail, password)
     } catch (err) {
       if (codeOf(err) === 'auth/email-already-in-use') {
-        // Si el correo ya existe en Auth, intentamos iniciar sesión con él y actualizar su perfil
-        const signCred = await signInWithEmailAndPassword(currentAuth, userEmail, password)
-        const uid = signCred.user.uid
-
-        // Protección: el flujo de registro nunca debe sobrescribir el perfil
-        // de una cuenta de administración (esto era lo que cambiaba los datos).
-        const existingSnap = await get(ref(db, `${DB_ROOT}/users/${uid}`))
-        const existing = existingSnap.val() || {}
-        if (existing.rol === 'admin') {
-          await signOut(currentAuth)
-          const protectedErr = new Error('Este correo pertenece a una cuenta de administración.')
-          protectedErr.code = 'auth/email-already-in-use'
-          throw protectedErr
-        }
-
-        const safe = { ...profileData }
-        delete safe.confirm
-        const updates = {
-          ...safe,
-          dni: dni ? dni.trim() : '',
-          email: userEmail,
-          fechaRegistro: profileData.fechaRegistro || Date.now()
-        }
-        // No sobrescribir el estatus de afiliado de una cuenta existente si el
-        // formulario de registro no envía una decisión explícita.
-        if (typeof data.afiliado === 'boolean') updates.afiliado = data.afiliado
-        await update(ref(db, `${DB_ROOT}/users/${uid}`), updates)
-        return signCred.user
+        const duplicate = new Error('Este correo ya está registrado. Usa otro correo o inicia sesión.')
+        duplicate.code = 'auth/duplicate-email'
+        throw duplicate
       }
       throw err
     }

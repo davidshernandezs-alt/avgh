@@ -138,7 +138,19 @@ export default function AdminMembers() {
       filter === 'all' ? true :
       filter === 'incompletos' ? (missingByUid[u.uid] || []).length > 0 :
       (u.tipoPersona || 'natural') === filter
-    const texto = `${clientName(u)} ${u.email || ''} ${u.dni || ''} ${u.codigoAfiliado || ''}`.toLowerCase()
+    const texto = [
+      clientName(u),
+      u.nombres,
+      u.apellidos,
+      u.nombreEmpresa,
+      u.empresa,
+      u.email,
+      u.authEmail,
+      u.dni,
+      u.cedula,
+      u.rif,
+      u.codigoAfiliado
+    ].filter(Boolean).join(' ').toLowerCase()
     return matchTipo && texto.includes(search.toLowerCase())
   })
   list.sort((a, b) => {

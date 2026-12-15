@@ -42,7 +42,11 @@ export default function SurveyModal({ user, profile, insc, act, onDone, onClose 
       onDone?.()
     } catch (err) {
       console.error(err)
-      setError('No se pudo guardar la encuesta. Intenta de nuevo.')
+      const code = String(err?.code || err?.message || '')
+      const detail = code.includes('permission') || code.includes('denied')
+        ? 'Firebase no permitió guardar la encuesta. Revisa la sesión y las reglas de la base de datos.'
+        : (err?.message || 'Intenta de nuevo.')
+      setError(`No se pudo guardar la encuesta. ${detail}`)
     } finally {
       setBusy(false)
     }
